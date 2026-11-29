@@ -4,6 +4,43 @@ import 'api.dart';
 import 'account_roots.dart';
 import 'session_operations.dart';
 
+/// A navigation request, never a cached label, path or repair instruction.
+class OpenRetainedSpace {
+  const OpenRetainedSpace({
+    required this.deviceId,
+    required this.rootId,
+    required this.nodeId,
+  });
+  final String deviceId;
+  final String rootId;
+  final String nodeId;
+}
+
+/// Reject ambiguous ownership/identity, including aliases of the same root/node.
+AccountRoot? retainedSpaceMapping(
+  List<AccountRoot> roots,
+  OpenRetainedSpace selection,
+) {
+  final matches = roots
+      .where(
+        (r) =>
+            r.deviceId == selection.deviceId ||
+            r.rootId == selection.rootId ||
+            r.nodeId == selection.nodeId,
+      )
+      .toList();
+  if (matches.length != 1) return null;
+  final root = matches.single;
+  return root.kind == 'device' &&
+          root.deviceId == selection.deviceId &&
+          root.rootId == selection.rootId &&
+          root.nodeId == selection.nodeId &&
+          root.rootId.isNotEmpty &&
+          root.nodeId.isNotEmpty
+      ? root
+      : null;
+}
+
 /// All observations stay in RAM. Idle owner review never holds session admission.
 class DeviceReviewDialog extends StatefulWidget {
   const DeviceReviewDialog({
@@ -357,6 +394,21 @@ class _DeviceReviewDialogState extends State<DeviceReviewDialog> {
   Widget _device(DeviceRepairInfo d, {String? linkNotice}) {
     final generation = _generation;
     final root = _roots.where((r) => r.deviceId == d.id).firstOrNull;
+    final selection = root == null || d.nodeId == null
+        ? null
+        : OpenRetainedSpace(
+            deviceId: d.id,
+            rootId: root.rootId,
+            nodeId: d.nodeId!,
+          );
+    final mapped = selection == null
+        ? null
+        : retainedSpaceMapping(_roots, selection);
+    final canOpen =
+        !_busy &&
+        _fresh &&
+        mapped != null &&
+        (mapped.deviceName?.trim().isNotEmpty ?? false);
     final candidates = _devices.where(
       (c) => d.canUseCanonical(c, restore: d.retired),
     );
@@ -391,6 +443,22 @@ class _DeviceReviewDialogState extends State<DeviceReviewDialog> {
             Wrap(
               spacing: 8,
               children: [
+                TextButton(
+                  key: ValueKey('open-retained-${d.id}'),
+                  style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+                  onPressed: canOpen
+                      ? () {
+                          if (!mounted ||
+                              generation != _generation ||
+                              _busy ||
+                              !_fresh) {
+                            return;
+                          }
+                          Navigator.pop(context, selection);
+                        }
+                      : null,
+                  child: const Text('Open retained space'),
+                ),
                 if (!d.current && !d.revoked && candidates.isNotEmpty)
                   TextButton(
                     onPressed: !_busy && _fresh

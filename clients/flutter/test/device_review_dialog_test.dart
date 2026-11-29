@@ -128,6 +128,7 @@ void main() {
     double width = 800,
     double scale = 1,
     ReviewApi? api,
+    ValueChanged<Object?>? onResult,
   }) async {
     final admission = api?.admission ?? Admission();
     final client = api ?? ReviewApi(admission);
@@ -155,7 +156,7 @@ void main() {
                   handle: 1,
                   loadRoots: client.roots,
                 ),
-              ),
+              ).then((result) => onResult?.call(result)),
               child: const Text('Open'),
             ),
           ),
@@ -188,6 +189,71 @@ void main() {
     await t.ensureVisible(f);
     await t.tap(f);
     await t.pumpAndSettle();
+  }
+
+  for (final variant in [
+    'valid',
+    'mismatch',
+    'duplicate',
+    'unreadable',
+    'security',
+  ]) {
+    testWidgets(
+      'retained selection $variant is exact read-only at narrow 200 percent text',
+      (t) async {
+        final api = ReviewApi(Admission());
+        if (variant == 'mismatch') {
+          api.reportRows = [
+            DeviceRepairInfo.fromJson(
+              deviceRow(targetId)..['node_id'] = 'changed-node',
+            ),
+          ];
+        }
+        if (variant == 'duplicate') {
+          api.retainedRoots = [
+            ...await api.admission.run(1, api.roots),
+            ...await api.admission.run(1, api.roots),
+          ];
+        }
+        api.corruptRoots = variant == 'unreadable';
+        if (variant == 'security') api.reportFailure = 'PRIVATE_CANARY';
+        Object? result;
+        await open(
+          t,
+          api: api,
+          width: 360,
+          scale: 2,
+          onResult: (value) => result = value,
+        );
+        final button = find.byKey(const ValueKey('open-retained-$targetId'));
+        if (variant == 'unreadable' || variant == 'security') {
+          expect(button, findsNothing);
+        } else {
+          await t.ensureVisible(button);
+          await t.pumpAndSettle();
+          expect(t.getSize(button).height, greaterThanOrEqualTo(48));
+          expect(
+            t.widget<TextButton>(button).onPressed,
+            variant == 'valid' ? isNotNull : isNull,
+          );
+          if (variant == 'valid') {
+            final reads = api.reads, roots = api.rootReads;
+            await t.tap(button);
+            await t.pumpAndSettle();
+            expect(result, isA<OpenRetainedSpace>());
+            final selected = result! as OpenRetainedSpace;
+            expect(selected.deviceId, targetId);
+            expect(selected.rootId, 'root');
+            expect(selected.nodeId, 'retained-node');
+            expect(api.reads, reads);
+            expect(api.rootReads, roots);
+          }
+        }
+        expect(api.writes, 0);
+        expect(api.revokes, 0);
+        expect(t.takeException(), isNull);
+      },
+    );
   }
 
   for (final width in [800.0, 360.0]) {

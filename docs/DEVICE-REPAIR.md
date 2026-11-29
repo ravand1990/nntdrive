@@ -137,6 +137,25 @@ no chain is followed or flattened. Reload collapses groups again. Expanding or
 collapsing sends no request and changes no root, file, history or repair guard.
 All retained spaces remain independently accessible from My files and pickers.
 
+**Open retained space** returns only the displayed opaque device/root/node IDs
+from a fresh report with an unambiguous matching device root and locally opened
+label. It is available for distinct-key, revoked and retired identities too
+(expand retained identities first). Missing/mismatched/duplicate mappings disable
+it; the security-only fallback never offers navigation. FilesPage re-lists roots,
+requires the exact same root/node/owner/type mapping, authenticates the fresh
+sealed label locally and checks the top-level directory/envelope before opening
+that exact retained root. Removed/replaced roots or unreadable labels fail closed
+with a redacted retry message; 401 retains sign-out behavior. HTTP/decryption
+are session-admitted/drained; superseding navigation, close and disposal suppress
+stale continuation. The destination listing uses an observation-only refresh:
+no root ensure/bootstrap, auto-subscription, local cache creation, sync or
+preferences save is triggered, and cached controller labels cannot replace its
+fresh authenticated trail label. Ordinary browser refresh behavior is unchanged.
+Opening sends no identity/root/file writes, merges, retirement
+or archival operation. The destination is the ordinary file browser with its
+existing guarded actions, not a new immutable browsing mode. This enables manual
+inspection only, not physical-install inference or distinct-key cleanup.
+
 For a same-valid-key candidate other than the current device, choose **Review
 retirement**, explicitly select a live canonical and then **Confirm retirement**.
 No canonical is selected automatically. Cancel does not send a write. For a

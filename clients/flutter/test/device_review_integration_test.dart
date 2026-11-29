@@ -1,4 +1,7 @@
+import 'dart:async';
 import 'dart:convert';
+import 'package:flutter/services.dart';
+import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -19,6 +22,20 @@ class _Api extends ApiClient {
   int reports = 0, rootReads = 0;
   bool retired = false, ambiguous = false, legacyOnly = false;
   String? sealed;
+  String? navigationChange, freshSealed, reportState;
+  Completer<void>? rootWait;
+  int writes = 0;
+  AccountRoot? globalRoot;
+  @override
+  Future<void> bootstrapRoot({
+    required String kind,
+    required String nodeId,
+    required String nameEnc,
+  }) async {
+    writes++;
+  }
+
+  final parents = <String?>[];
   @override
   Future<AccountInfo> me() async => AccountInfo(
     'account',
@@ -29,24 +46,79 @@ class _Api extends ApiClient {
     0,
   );
   @override
-  Future<List<RemoteFile>> listFiles({String? parentId}) async => sealed == null
-      ? []
-      : [RemoteFile(targetId, null, sealed!, true, 0, false, 1, null)];
+  Future<List<RemoteFile>> listFiles({String? parentId}) async {
+    parents.add(parentId);
+    return sealed == null || parentId != null
+        ? []
+        : [
+            RemoteFile(
+              targetId,
+              null,
+              navigationChange == 'file-label'
+                  ? sealed!
+                  : freshSealed ?? sealed!,
+              true,
+              0,
+              false,
+              1,
+              null,
+            ),
+          ];
+  }
+
   @override
   Future<List<AccountRoot>> listRoots() async {
     rootReads++;
+    if (navigationChange != null) {
+      expect(operations.active, greaterThan(0));
+      await rootWait?.future;
+      if (navigationChange == '401') {
+        throw ApiException(401, 'unauthorized', 'PRIVATE_CANARY');
+      }
+      if (navigationChange == 'removed') return [];
+    }
+    final root = AccountRoot(
+      rootId: navigationChange == 'root' ? 'replacement-root' : 'root',
+      kind: navigationChange == 'kind' ? 'global' : 'device',
+      nodeId: navigationChange == 'node' ? canonicalId : targetId,
+      nameEnc: navigationChange == 'label'
+          ? 'PRIVATE_CANARY'
+          : freshSealed ?? sealed ?? '',
+      deviceId: navigationChange == 'owner' ? canonicalId : targetId,
+      deviceRevoked: reportState == 'revoked',
+      deviceRetired: retired,
+      deviceRetiredTo: retired ? canonicalId : null,
+    );
     return sealed == null
         ? []
         : [
-            AccountRoot(
-              rootId: 'root',
-              kind: 'device',
-              nodeId: targetId,
-              nameEnc: sealed!,
-              deviceId: targetId,
-              deviceRetired: retired,
-              deviceRetiredTo: retired ? canonicalId : null,
-            ),
+            root,
+            if (navigationChange == 'duplicate') root,
+            if (globalRoot != null) globalRoot!,
+            if (navigationChange == 'alias-node')
+              AccountRoot(
+                rootId: 'alias-root',
+                kind: 'device',
+                nodeId: targetId,
+                nameEnc: root.nameEnc,
+                deviceId: canonicalId,
+              ),
+            if (navigationChange == 'alias-root')
+              AccountRoot(
+                rootId: 'root',
+                kind: 'device',
+                nodeId: canonicalId,
+                nameEnc: root.nameEnc,
+                deviceId: canonicalId,
+              ),
+            if (navigationChange == 'alias-owner')
+              AccountRoot(
+                rootId: 'alias-root',
+                kind: 'device',
+                nodeId: canonicalId,
+                nameEnc: root.nameEnc,
+                deviceId: targetId,
+              ),
           ];
   }
 
@@ -57,8 +129,17 @@ class _Api extends ApiClient {
     expect(operations.active, greaterThan(0));
     reports++;
     if (legacyOnly) throw StateError('unsupported');
-    final row = deviceRow(targetId, retired: retired, revision: retired ? 8 : 7)
-      ..['node_id'] = sealed == null ? null : targetId;
+    final row = deviceRow(
+      targetId,
+      retired: retired,
+      revision: retired ? 8 : 7,
+      revoked: reportState == 'revoked',
+      key: reportState == 'distinct' ? base64Encode(List.filled(32, 2)) : null,
+    )..['node_id'] = sealed == null ? null : targetId;
+    if (reportState == 'distinct') {
+      row['same_key_count'] = 1;
+      row['duplicate_candidate'] = false;
+    }
     return [DeviceRepairInfo.fromJson(row), device(canonicalId, current: true)];
   }
 
@@ -69,6 +150,7 @@ class _Api extends ApiClient {
     required bool restore,
   }) async {
     expect(operations.active, greaterThan(0));
+    writes++;
     retired = !restore;
     if (ambiguous) throw StateError('lost acknowledgement');
   }
@@ -78,8 +160,10 @@ class _Api extends ApiClient {
     DeviceInfo(targetId, 'Device', 'linux', false, false),
   ];
   @override
-  Future<DeviceRevokeResult> revokeDevice(String id) async =>
-      DeviceRevokeResult(keyRotationRequired: true);
+  Future<DeviceRevokeResult> revokeDevice(String id) async {
+    writes++;
+    return DeviceRevokeResult(keyRotationRequired: true);
+  }
 }
 
 class _Operations extends SessionOperations {
@@ -96,7 +180,275 @@ class _Operations extends SessionOperations {
       });
 }
 
+class _CountingPreferences extends InMemorySharedPreferencesStore {
+  _CountingPreferences() : super.empty();
+  int writes = 0;
+  @override
+  Future<bool> setValue(String valueType, String key, Object value) {
+    writes++;
+    return super.setValue(valueType, key, value);
+  }
+}
+
 void main() {
+  for (final mode in [
+    'fresh',
+    'loaded',
+    'alias-node',
+    'alias-root',
+    'alias-owner',
+    'distinct',
+    'revoked',
+    'retired',
+    'aad',
+    'empty',
+    'root',
+    'node',
+    'owner',
+    'kind',
+    'duplicate',
+    'removed',
+    'label',
+    'file-label',
+    '401',
+    'close',
+    'superseded',
+    'disposed',
+  ]) {
+    testWidgets(
+      'FilesPage retained navigation $mode authenticates fresh mapping without writes',
+      (t) async {
+        SharedPreferences.setMockInitialValues({});
+        t.view.physicalSize = const Size(1440, 1100);
+        t.view.devicePixelRatio = 1;
+        addTearDown(t.view.resetPhysicalSize);
+        addTearDown(t.view.resetDevicePixelRatio);
+        final bridge = NativeBridge.instance;
+        final keys = await t.runAsync(
+          () => bridge.generateAccountAsync('retained fixture'),
+        );
+        final handle =
+            bridge.unlock(
+                  jsonEncode(keys!['keyfile']),
+                  'retained fixture',
+                )['handle']
+                as int;
+        final operations = _Operations();
+        final api = _Api(operations)
+          ..reportState = mode
+          ..retired = mode == 'retired'
+          ..sealed = bridge.sealName(handle, targetId, 'Old private label');
+        final session = Session(
+          server: api.baseUrl,
+          token: 'fixture',
+          handle: handle,
+          accountId: 'account',
+          email: 'fixture@example.invalid',
+          operations: operations,
+        );
+        int loaderCalls = 0, syncCalls = 0, directoryRequests = 0;
+        bool afterSetup = false;
+        final preferences = _CountingPreferences();
+        if (mode == 'loaded') {
+          SharedPreferencesStorePlatform.instance = preferences;
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+              .setMockMethodCallHandler(
+                const MethodChannel('plugins.flutter.io/path_provider'),
+                (_) async {
+                  directoryRequests++;
+                  // Detect accidental auto-subscription/cache creation without
+                  // allowing test failure to leave asynchronous filesystem work.
+                  throw StateError(
+                    'Observation must not request a local directory',
+                  );
+                },
+              );
+        }
+        final cachedRoot = AccountRoot(
+          rootId: 'root',
+          kind: 'device',
+          nodeId: targetId,
+          deviceId: targetId,
+          nameEnc: api.sealed!,
+          deviceName: 'Stale cached label',
+        );
+        final sync = SyncController(
+          server: api.baseUrl,
+          token: 'fixture',
+          handle: handle,
+          api: api,
+          rootsLoader: () async {
+            loaderCalls++;
+            if (mode != 'loaded') return const AccountRootsResult([]);
+            if (!afterSetup) return AccountRootsResult([cachedRoot]);
+            // The production loader can bootstrap, then auto-subscribe Global.
+            return AccountRootsService(
+              api: api,
+              sealName: (id, name) => bridge.sealName(handle, id, name),
+              openName: (id, sealed) => bridge.openName(handle, id, sealed),
+            ).ensure();
+          },
+          syncRunner: (_, _, _) async {
+            syncCalls++;
+            return {
+              'uploaded': 0,
+              'downloaded': 0,
+              'conflicts': 0,
+              'errors': [],
+            };
+          },
+        );
+        if (mode == 'loaded') {
+          await t.runAsync(sync.load);
+          expect(sync.loaded, true);
+          expect(sync.accountRoots.single, same(cachedRoot));
+        }
+        var signouts = 0;
+        addTearDown(() async {
+          await t.pumpWidget(const SizedBox());
+          session.search.close();
+          await operations.drain(handle);
+          sync.dispose();
+          bridge.lock(handle);
+          if (mode == 'loaded') {
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+                .setMockMethodCallHandler(
+                  const MethodChannel('plugins.flutter.io/path_provider'),
+                  null,
+                );
+          }
+        });
+        await t.pumpWidget(
+          MaterialApp(
+            home: FilesPage(
+              session: session,
+              sync: sync,
+              operations: operations,
+              api: api,
+              updates: UpdateChecks(
+                check: () async => null,
+                prompt: (_) async => true,
+              ),
+              themeMode: ThemeMode.light,
+              onTheme: (_) {},
+              onSignOut: () => signouts++,
+            ),
+          ),
+        );
+        await t.pumpAndSettle();
+        await t.tap(find.text('Manage devices'));
+        await t.pumpAndSettle();
+        if (mode == 'retired') {
+          await t.ensureVisible(find.text('Show retained identities (1)'));
+          await t.tap(find.text('Show retained identities (1)'));
+          await t.pumpAndSettle();
+        }
+        final open = find.byKey(const ValueKey('open-retained-$targetId'));
+        expect(t.widget<TextButton>(open).onPressed, isNotNull);
+        final reads = api.rootReads;
+        if (mode == 'loaded') {
+          afterSetup = true;
+          api.globalRoot = AccountRoot(
+            rootId: 'global-root',
+            kind: 'global',
+            nodeId: canonicalId,
+            nameEnc: bridge.sealName(handle, canonicalId, 'Global'),
+          );
+          loaderCalls = syncCalls = directoryRequests = preferences.writes = 0;
+        }
+        api.navigationChange = mode;
+        api.freshSealed = bridge.sealName(
+          handle,
+          mode == 'aad' ? canonicalId : targetId,
+          mode == 'empty' ? '' : 'Fresh authenticated label',
+        );
+        final suspended = ['close', 'superseded', 'disposed'].contains(mode);
+        if (suspended) api.rootWait = Completer<void>();
+        api.parents.clear();
+        await t.ensureVisible(open);
+        await t.tap(open);
+        if (suspended) {
+          await t.pumpAndSettle();
+          expect(operations.active, greaterThan(0));
+          bool drained = false;
+          if (mode == 'close') {
+            session.search.close();
+            operations.drain(handle).then((_) => drained = true);
+            await t.pump();
+            expect(drained, false);
+          } else if (mode == 'disposed') {
+            await t.pumpWidget(const SizedBox());
+          } else {
+            await t.tap(find.byKey(const ValueKey('navigation-activity')));
+            await t.pumpAndSettle();
+          }
+          api.rootWait!.complete();
+          await t.pumpAndSettle();
+          if (mode == 'close') expect(drained, true);
+        } else {
+          await t.pumpAndSettle();
+        }
+        if (mode == 'loaded') {
+          expect(
+            {
+              'rootsLoader': loaderCalls,
+              'bootstrap': api.writes,
+              'sync': syncCalls,
+              'preferences': preferences.writes,
+              'directoryRequests': directoryRequests,
+            },
+            {
+              'rootsLoader': 0,
+              'bootstrap': 0,
+              'sync': 0,
+              'preferences': 0,
+              'directoryRequests': 0,
+            },
+          );
+          expect(sync.accountRoots.single, same(cachedRoot));
+          expect(sync.accountRoots.single.deviceName, 'Stale cached label');
+          expect(sync.folders, isEmpty);
+        }
+        expect(api.rootReads, reads + 1);
+        expect(api.writes, 0);
+        expect(api.sealed, isNot(api.freshSealed));
+        expect(api.retired, mode == 'retired');
+        expect(operations.active, 0);
+        expect(signouts, mode == '401' ? 1 : 0);
+        if ([
+          'fresh',
+          'loaded',
+          'distinct',
+          'revoked',
+          'retired',
+        ].contains(mode)) {
+          expect(api.parents, contains(targetId));
+          expect(
+            find.text(
+              mode == 'retired'
+                  ? 'Fresh authenticated label (retired)'
+                  : 'Fresh authenticated label',
+            ),
+            findsWidgets,
+          );
+          expect(find.text('Old private label'), findsNothing);
+        } else {
+          expect(api.parents, isNot(contains(targetId)));
+          expect(find.text('Fresh authenticated label'), findsNothing);
+          if (!suspended && mode != '401') {
+            expect(
+              find.text(
+                'Retained space unavailable. Reload the device report and retry.',
+              ),
+              findsOneWidget,
+            );
+          }
+        }
+        expect(find.textContaining('PRIVATE_CANARY'), findsNothing);
+        expect(t.takeException(), isNull);
+      },
+    );
+  }
   for (final mode in ['idle', 'success', 'ambiguous', 'security']) {
     testWidgets(
       'FilesPage $mode review refreshes shared markers and preserves security handoff',
