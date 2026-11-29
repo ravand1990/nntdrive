@@ -8,6 +8,8 @@ release workflow refuses to publish if the entry is missing.
 
 ### Features
 
+- **Manage devices → Open retained space** enables explicit owner inspection of unambiguously mapped spaces, including distinct-key and revoked/retired identities. Navigation rechecks exact opaque root/owner IDs and authenticates the fresh label inside session admission/drain; missing, replaced, duplicate or unreadable roots fail closed. No identity/file/root writes, heuristic grouping, merge or distinct-key retirement/archival operation; installed acceptance remains unverified (#234/#237).
+
 - Device owner review now groups only explicit server-declared retirement links under the exact live canonical ID, with a retained-identity count and expandable children. Retained metadata, restoration and separate security actions remain accessible; anomalous links and revoked identities stay visible separately. Similar names/platforms/keys never create a group. This read-only presentation changes no roots, files, history or repair gates; historical distinct-key decisions (#234) and installed acceptance (#237) remain open.
 
 - Added a same-account paginated read-only device/key/root report and explicit same-key duplicate retirement/restoration API (#234 bounded repair). Revision guards reject stale/conflicting, cross-account, revoked, current-device and chained changes. Retired roots stay listed with explicit markers; encrypted files, names, history and ownership are untouched. Retirement invalidates tokens and reversal never resurrects them. Historical distinct-key orphans require manual account-owner review, never platform/name inference or automatic merging; broader orphan handling and installed acceptance remain open.

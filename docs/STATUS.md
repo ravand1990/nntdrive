@@ -45,6 +45,18 @@ separate and visibly flagged; unlinked same-name/platform/key rows are never
 grouped by similarity. This RAM-only presentation writes nothing and leaves
 every retained root independently accessible in My files and destination pickers.
 
+Owner review also offers **Open retained space** for safely mapped identities,
+including distinct keys and revoked/retired devices. Only opaque device/root/node
+IDs leave the fresh review. Production FilesPage re-lists exact ownership/type
+and root IDs, rejects duplicates/replacements, authenticates the fresh sealed
+label and verifies the top-level directory before navigating. Work is owned by
+session admission/drain and navigation generation; errors are redacted and 401
+still signs out. Its observation-only listing skips root bootstrap/auto-subscribe,
+local cache creation, sync and saves, and does not reuse stale controller labels.
+Ordinary refresh remains unchanged. Missing mappings and security-only fallback cannot navigate.
+This is read-only navigation to the ordinary guarded browser, not merging,
+archiving, retirement of distinct keys or physical-install grouping.
+
 Loopback HTTP tests verify exact guarded payloads, pagination, malformed/oversize
 responses, conflicts and ambiguous acknowledgements. Widget/production FilesPage
 tests cover explicit choice/cancel, retire/restore, narrow 200% text, stale

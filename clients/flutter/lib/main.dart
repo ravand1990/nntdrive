@@ -2027,7 +2027,8 @@ class _FilesPageState extends State<FilesPage> {
 
   Future<void> _refresh() => _fileOperation(_refreshNow);
 
-  Future<void> _refreshNow({int? historyIndex}) async {
+  // Retained-space inspection must not bootstrap, subscribe, save or start sync.
+  Future<void> _refreshNow({int? historyIndex, bool observationOnly = false}) async {
     _dismissDetails();
     _clearSelection();
     final generation = ++_refreshGeneration;
@@ -2043,7 +2044,7 @@ class _FilesPageState extends State<FilesPage> {
     try {
       final me = await _api.me();
       if (!current()) return;
-      if (_sync.loaded && _sync.accountRoots.isNotEmpty) {
+      if (!observationOnly && _sync.loaded && _sync.accountRoots.isNotEmpty) {
         await _sync.refreshAccountRoots();
       }
       if (!current()) return;
@@ -2058,8 +2059,10 @@ class _FilesPageState extends State<FilesPage> {
           names[f.id] = f.isDir ? 'Encrypted folder' : 'Encrypted file';
         }
       }
-      await _sync.scanConflicts();
-      final availability = await _inspectAvailability(parentIds);
+      if (!observationOnly) await _sync.scanConflicts();
+      final availability = observationOnly
+          ? <String, LocalAvailability>{}
+          : await _inspectAvailability(parentIds);
       if (!current()) return;
       setState(() {
         _availability = availability;
@@ -2073,8 +2076,12 @@ class _FilesPageState extends State<FilesPage> {
         _names
           ..removeWhere((id, _) => !keep.contains(id))
           ..addAll(names);
-        for (final root in _sync.accountRoots) {
-          if (keep.contains(root.nodeId)) _names[root.nodeId] = accountRootLabel(root);
+        // Retained navigation already authenticated its fresh trail label. A
+        // stale controller cache must not overwrite it or trigger root ensure.
+        if (!observationOnly) {
+          for (final root in _sync.accountRoots) {
+            if (keep.contains(root.nodeId)) _names[root.nodeId] = accountRootLabel(root);
+          }
         }
         _browserListing = BrowserListing(_files, _name);
         _rememberLocation(historyIndex: historyIndex);
@@ -2095,7 +2102,7 @@ class _FilesPageState extends State<FilesPage> {
     } finally {
       if (mounted && generation == _refreshGeneration) {
         setState(() => _loading = false);
-        unawaited(_refreshOfflinePins());
+        if (!observationOnly) unawaited(_refreshOfflinePins());
       }
     }
   }
@@ -3232,6 +3239,55 @@ class _FilesPageState extends State<FilesPage> {
     );
   }
 
+  /// Revalidate the opaque owner choice; never use a dialog label or guessed path.
+  Future<void> _openRetainedSpace(OpenRetainedSpace selection) async {
+    if (!mounted || widget.session.search.closed) return;
+    final intent = _advanceNavigation();
+    final generation = _refreshGeneration;
+    bool current() => mounted && !widget.session.search.closed &&
+        intent == _navigationGeneration && generation == _refreshGeneration;
+    setState(() => _resolvingIntent = intent);
+    try {
+      await widget.operations.run(widget.session.handle, () async {
+        final roots = await _api.listRoots();
+        if (!current()) return;
+        final root = retainedSpaceMapping(roots, selection);
+        if (root == null) throw StateError('Unavailable retained space');
+        final name = NativeBridge.instance.openName(
+            widget.session.handle, root.nodeId, root.nameEnc);
+        if (name.trim().isEmpty) throw StateError('Unavailable retained label');
+        final files = await _api.listFiles();
+        if (!current()) return;
+        final target = files.where((f) => f.id == root.nodeId).single;
+        if (!target.isDir || target.parentId != null || target.nameEnc != root.nameEnc) {
+          throw StateError('Unavailable retained directory');
+        }
+        if (!current()) return;
+        setState(() {
+          _path..clear()..add(target);
+          _names[target.id] = root.deviceRetired ? '$name (retired)' : name;
+          _files = [];
+          _search = '';
+          _folderFilter.clear();
+        });
+        await _refreshNow(observationOnly: true);
+      });
+    } on ApiException catch (error) {
+      if (!current()) return;
+      if (error.status == 401) {
+        widget.onSignOut();
+      } else {
+        _showError('Retained space unavailable. Reload the device report and retry.');
+      }
+    } catch (_) {
+      if (current()) _showError('Retained space unavailable. Reload the device report and retry.');
+    } finally {
+      if (mounted && intent == _navigationGeneration) {
+        setState(() => _resolvingIntent = null);
+      }
+    }
+  }
+
   Future<void> _showDevices() async {
     _dismissDetails();
     _advanceNavigation();
@@ -3268,6 +3324,9 @@ class _FilesPageState extends State<FilesPage> {
       }
     }
     if (!mounted || widget.session.search.closed) return;
+    if (result is OpenRetainedSpace && generation == _navigationGeneration) {
+      await _openRetainedSpace(result);
+    }
     if (result is DeviceRevokeResult) await _afterDeviceRevoked(result);
     if (result == 'rotate') await _rotateKeyNow();
   }
