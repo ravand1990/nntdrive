@@ -64,6 +64,50 @@ this does not encrypt local filesystem names or protect a compromised client.
 Device IDs, platforms, activity times and namespace relationships remain visible
 to the backend.
 
+## Flutter install identity (#234 partial)
+
+`nntdrive_device_identity` generates an X25519 keypair including a secret on
+every call; it does not load an OS-stored identity. The old Flutter LoginPage
+sent only its public half and discarded the secret. Flutter's unlock path calls
+`nntdrive_unlock` with the password-wrapped account keyfile; neither login nor
+session admission calls `open_enrollment` or opens an X25519-wrapped AMK.
+Persisting that old secret in ordinary preferences would therefore add exposure
+without implementing device-wrap support. The new
+`nntdrive_device_enrollment_public_key` generates through `DeviceKeypair` but
+exports **only** the public half. It is enrollment/deduplication metadata, not
+proof of device-key possession or a usable wrapping keypair. Future device-wrap
+support must introduce a platform-keystore migration, not infer a private key
+from this record or quietly replace an existing public key.
+
+Flutter stores `{version: 1, id, public_key}` in a single preference value keyed
+by the exact server URL (trimmed, trailing slashes removed) and account UUID,
+not email, device name or hostname. Login obtains the account UUID through
+lookup; registration uses its locally generated account UUID. Different
+endpoints/accounts get independent IDs/keys to avoid sending a foreign ID.
+URL aliases/moves are not automatically reconciled. Account switching UI is not
+implemented by this change. The record survives app restart/update/sign-out
+while application preferences survive; normal preferences are neither a secure
+keystore nor a crash-durable backup. Copying all app data clones the identifier;
+uninstall/cleared preferences is a fresh install. Existing versions never saved
+either value, so the first upgraded login may create one new device; this cannot
+recover old duplicate roots automatically.
+
+Before enrollment, the whole record must receive a successful `setString`
+acknowledgement. Cached values are re-acknowledged on retry because the plugin
+updates its RAM cache even when a write fails. Invalid JSON/types, unknown
+versions, missing/invalid IDs or public keys stop sign-in without overwriting
+state. No automatic reset/repair is offered. Both auth paths require a valid,
+non-nil UUID `device_id` response and save it with the unchanged key before
+session admission (older backends omitting this field fail closed). A failed
+adoption write also blocks admission; retry retains the key for backend
+resolution. Registration retries in the same page retain their account draft
+in RAM; interrupted account creation/recovery-code display is not resumable
+from preferences. If creation succeeded but the response was lost, use sign-in.
+No token, password, verifier, recovery code, private key or confirmed label goes
+in the install record. Existing naming confirmation remains independently keyed
+to server/account/device/root and is never copied to a newly adopted identity.
+Legacy repair and installed lifecycle acceptance (#237) remain separate.
+
 ## Live event-stream authorization
 
 `GET /api/v1/events/stream` revalidates the original token ID, SHA-256 digest,

@@ -293,6 +293,17 @@ pub extern "C" fn nntdrive_device_identity() -> *mut c_char {
     })
 }
 
+/// Generates public-only enrollment metadata for password-keyfile clients.
+/// This is not a usable wrapping keypair: no secret crosses the FFI boundary.
+/// Device-wrap clients must use the keypair API and a platform keystore instead.
+#[no_mangle]
+pub extern "C" fn nntdrive_device_enrollment_public_key() -> *mut c_char {
+    guard(|| {
+        let device = DeviceKeypair::generate();
+        Ok(json!({ "public_key": base64_key(&device.public().0) }))
+    })
+}
+
 /// Returns a client-local comparison key, never a server-visible equality tag.
 /// NFC before and after Unicode lowercase makes canonical equivalents compare
 /// equally without rewriting the user's encrypted spelling. This deliberately
@@ -998,6 +1009,21 @@ fn decode_b64(value: &str) -> Result<Vec<u8>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn enrollment_exports_only_distinct_public_keys() {
+        let generate = || {
+            let result = unsafe { CString::from_raw(nntdrive_device_enrollment_public_key()) };
+            let value: Value = serde_json::from_slice(result.as_bytes()).unwrap();
+            assert_eq!(value["ok"], true);
+            let data = value.as_object().unwrap();
+            assert_eq!(data.len(), 2);
+            let key = data["public_key"].as_str().unwrap();
+            assert_eq!(decode_b64(key).unwrap().len(), 32);
+            key.to_string()
+        };
+        assert_ne!(generate(), generate());
+    }
 
     fn assert_sync_rejects_locked_handle(handle: u64) {
         // A cold-start worker has no key handle. It must not touch a journal,

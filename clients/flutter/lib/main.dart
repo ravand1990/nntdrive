@@ -15,6 +15,7 @@ import 'package:uuid/uuid.dart';
 import 'api.dart';
 import 'account_roots.dart';
 import 'device_onboarding.dart';
+import 'install_identity.dart';
 import 'device_name.dart';
 import 'keyfile_refresh.dart';
 import 'key_rotation.dart';
@@ -628,6 +629,7 @@ class _NntDriveAppState extends State<NntDriveApp> {
       );
     } else {
       home = LoginPage(initialServer: _server, onAuthenticated: _completeAuth,
+        prefs: widget.prefs, apiFactory: (server) => _authenticatedApi(server, ''),
         startupControl: LoginAutostartControl(settings: _autostart));
     }
     return MaterialApp(
@@ -674,7 +676,9 @@ class _NntDriveAppState extends State<NntDriveApp> {
 
 class LoginPage extends StatefulWidget {
   const LoginPage({super.key, required this.initialServer, required this.onAuthenticated,
-    this.startupControl});
+    required this.prefs, this.apiFactory, this.startupControl});
+  final SharedPreferences prefs;
+  final ApiClient Function(String server)? apiFactory;
   final Widget? startupControl;
   final String initialServer;
   final Future<void> Function({
@@ -699,6 +703,9 @@ class _LoginPageState extends State<LoginPage> {
   bool _setupRequired = false;
   bool _registrationAllowed = true;
   String? _error;
+  // Retry a registration attempt without rotating its account/install identity.
+  // Recovery material remains only in this page's RAM, never preferences.
+  ({String server, String email, String password, Map<String, dynamic> account})? _registrationDraft;
 
   @override
   void initState() {
@@ -706,11 +713,13 @@ class _LoginPageState extends State<LoginPage> {
     _checkSetup();
   }
 
+  ApiClient _api(String server) => widget.apiFactory?.call(server) ?? ApiClient(baseUrl: server);
+
   Future<void> _checkSetup() async {
     final server = _server.text.trim().replaceAll(RegExp(r'/+$'), '');
     if (server.isEmpty) return;
     try {
-      final status = await ApiClient(baseUrl: server).setupStatus();
+      final status = await _api(server).setupStatus();
       if (!mounted) return;
       setState(() {
         _setupRequired = status.setupRequired;
@@ -743,25 +752,26 @@ class _LoginPageState extends State<LoginPage> {
       _error = null;
     });
     try {
-      final api = ApiClient(baseUrl: server);
+      final api = _api(server);
       final bridge = NativeBridge.instance;
       if (_register) {
-        final account = await bridge.generateAccountAsync(password);
-        final device = bridge.deviceIdentity();
+        final previous = _registrationDraft;
+        final account = previous != null && previous.server == server &&
+            previous.email == email && previous.password == password
+            ? previous.account : await bridge.generateAccountAsync(password);
+        _registrationDraft = (server: server, email: email, password: password, account: account);
         final accountId = account['account_id'] as String;
+        final identities = InstallIdentityStore(widget.prefs);
+        final device = await identities.load(server, accountId);
         final response = await api.register(
           accountId: accountId,
           email: email,
           verifier: account['verifier'] as String,
           keyfile: account['keyfile'] as Map<String, dynamic>,
           recoveryKit: account['recovery_kit'] as Map<String, dynamic>?,
-          device: {
-            'id': _uuid.v4(),
-            'name': 'Device',
-            'platform': Platform.operatingSystem,
-            'public_key': device['public_key'],
-          },
+          device: device.payload,
         );
+        await identities.adopt(server, accountId, device, response['device_id']);
         final token = response['token'] as String;
         final isAdmin = response['is_admin'] == true;
 
@@ -799,17 +809,15 @@ class _LoginPageState extends State<LoginPage> {
         );
       } else {
         final accountId = await api.lookupAccountId(email);
+        final identities = InstallIdentityStore(widget.prefs);
+        final device = await identities.load(server, accountId);
         final verifier = await bridge.deriveVerifierAsync(password, accountId);
         final response = await api.loginWithVerifier(
           email,
           verifier,
-          device: {
-            'id': _uuid.v4(),
-            'name': 'Device',
-            'platform': Platform.operatingSystem,
-            'public_key': bridge.deviceIdentity()['public_key'],
-          },
+          device: device.payload,
         );
+        await identities.adopt(server, accountId, device, response['device_id']);
         final keyfile = response['keyfile'];
         if (keyfile == null) {
           throw const FormatException('Server did not return a keyfile for this account.');

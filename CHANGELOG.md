@@ -6,6 +6,10 @@ release workflow refuses to publish if the entry is missing.
 
 ## [Unreleased]
 
+### Bug fixes
+
+- Flutter registration/sign-in now save the opaque device ID and public enrollment key together in a versioned endpoint/account-scoped preference record before authentication. Restarts, updates and sign-out retain that record; a valid server-resolved ID is saved before session admission. Invalid state, unsupported records and failed writes stop sign-in without resetting identity. A public-only Rust bridge keeps private device material out of Dart/preferences. This is the #234 client prevention slice, not legacy duplicate/root repair or installed lifecycle acceptance (#237); no files or roots are deleted.
+
 ## [0.38.0] - 2026-11-27
 
 ### Bug fixes

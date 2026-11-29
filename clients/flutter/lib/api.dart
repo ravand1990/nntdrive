@@ -381,8 +381,11 @@ List<RemoteFile> _decodeSearchListing(List<int> bytes) {
 }
 
 class ApiClient {
-  ApiClient({required String baseUrl, this.token})
+  ApiClient({required String baseUrl, this.token, this.authTransport})
       : _baseUrl = baseUrl.replaceAll(RegExp(r'/+$'), '');
+
+  /// Optional transport for JSON API requests; owned/closed by the caller.
+  final http.Client? authTransport;
 
   final String _baseUrl;
   String? token;
@@ -413,7 +416,8 @@ class ApiClient {
     try {
       final request = http.Request(method, uri)..headers.addAll(_headers);
       if (body != null) request.body = jsonEncode(body);
-      final streamed = await request.send().timeout(const Duration(seconds: 30));
+      final streamed = await (authTransport?.send(request) ?? request.send())
+          .timeout(const Duration(seconds: 30));
       res = await http.Response.fromStream(streamed);
     } on SocketException catch (e) {
       throw ApiException(0, 'network', e.message);
