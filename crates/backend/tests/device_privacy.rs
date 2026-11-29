@@ -1,4 +1,7 @@
 //! Fail-closed privacy regressions against disposable PostgreSQL, never mocks.
+include!("cases/device_archive.rs");
+include!("cases/device_archive_concurrency.rs");
+include!("cases/device_archive_reversal.rs");
 use axum::body::Body;
 use axum::extract::ConnectInfo;
 use axum::http::{Request, StatusCode};
@@ -1709,6 +1712,70 @@ async fn retirement_migration_upgrades_populated_0008_without_rewriting_legacy_d
         .await
         .unwrap();
     assert_eq!(names, ["Device", "Device"]);
+    // Continue from a populated 0009 with an explicit retirement and security
+    // revocations, not merely a fresh all-migrations TestDb.
+    let archive_before = retirement_upgrade_snapshot(&mut tx).await;
+    let archive_device_before: Vec<Value> =
+        sqlx::query_scalar("SELECT to_jsonb(d) FROM devices d ORDER BY id")
+            .fetch_all(&mut *tx)
+            .await
+            .unwrap();
+    sqlx::raw_sql(include_str!("../../../migrations/0010_device_archive.sql"))
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let mut archive_after = retirement_upgrade_snapshot(&mut tx).await;
+    for row in archive_after["devices"].as_array_mut().unwrap() {
+        assert_eq!(row["archive_revision"], 0);
+        assert!(row["archived_at"].is_null());
+        row.as_object_mut().unwrap().remove("archive_revision");
+        row.as_object_mut().unwrap().remove("archived_at");
+    }
+    assert_eq!(
+        archive_before, archive_after,
+        "archive upgrade preserves populated previous schema"
+    );
+    let archive_device_after: Vec<Value> = sqlx::query_scalar(
+        "SELECT to_jsonb(d)-'archived_at'-'archive_revision' FROM devices d ORDER BY id",
+    )
+    .fetch_all(&mut *tx)
+    .await
+    .unwrap();
+    assert_eq!(
+        archive_device_before, archive_device_after,
+        "retirement/security metadata also unchanged"
+    );
+    let old_insert: (Option<chrono::DateTime<chrono::Utc>>, i64) = sqlx::query_as(
+        "INSERT INTO devices(id,account_id,name,public_key,platform) VALUES($1,$2,'Old writer',$3,'linux') RETURNING archived_at,archive_revision")
+        .bind(Uuid::new_v4()).bind(alice).bind(&key).fetch_one(&mut *tx).await.unwrap();
+    assert_eq!(old_insert, (None, 0));
+    sqlx::query("UPDATE devices SET archived_at=now(),archive_revision=1 WHERE id=$1")
+        .bind(duplicate)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let archived: Value = sqlx::query_scalar(
+        "SELECT to_jsonb(d)-'name'-'platform'-'last_seen_at' FROM devices d WHERE id=$1",
+    )
+    .bind(duplicate)
+    .fetch_one(&mut *tx)
+    .await
+    .unwrap();
+    sqlx::query(
+        "UPDATE devices SET name='Legacy label',platform='linux',last_seen_at=now() WHERE id=$1",
+    )
+    .bind(duplicate)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    let legacy_updated: Value = sqlx::query_scalar(
+        "SELECT to_jsonb(d)-'name'-'platform'-'last_seen_at' FROM devices d WHERE id=$1",
+    )
+    .bind(duplicate)
+    .fetch_one(&mut *tx)
+    .await
+    .unwrap();
+    assert_eq!(archived, legacy_updated);
     tx.rollback().await.unwrap();
 }
 

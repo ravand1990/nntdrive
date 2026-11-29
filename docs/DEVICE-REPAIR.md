@@ -27,10 +27,10 @@ whether any ordinary guarded client file moves are appropriate. This API refuses
 to retire or merge distinct keys. There is no automatic orphan deletion, key
 replacement, SQL reassignment or heuristic bypass. Broader owner-confirmed
 orphan archiving/UI needs a separate design decision; this slice cannot make the
-original distinct-key rows confidently duplicate. The proposed
-[historical identity archive contract](DEVICE-ARCHIVE-DESIGN.md) separates
-owner-selected presentation from identity, security and file mutations; it is
-not implemented or enabled, and does not relax this API's same-key guard.
+original distinct-key rows confidently duplicate. The [historical identity archive contract](DEVICE-ARCHIVE-DESIGN.md) now has
+server schema/report and guarded set-archive support, independent of retirement.
+Its owner-confirmation UI and archived section are still proposed, not enabled.
+It does not relax this API's same-key guard or prove physical installation identity.
 
 ## Read-only report
 
@@ -43,10 +43,32 @@ most 100 rows ordered by UUID. Follow `next` until null; pages are observations,
 not an atomic account snapshot. Rows include `id`, `platform`, `created_at`,
 `last_seen_at`, `current`, `node_id` (null if no root), `public_key`,
 `valid_public_key`, `same_key_count`, `duplicate_candidate`, `revoked_at`,
-`retired_at`, `retired_to`, and `repair_revision`. Counts include retired/revoked
+`retired_at`, `retired_to`, `repair_revision`, `archived_at`, and
+`archive_revision`. Archive defaults are null/zero. Counts include retired/revoked
 same-account rows, never another account. The report writes nothing and returns
 no names, keyfiles, tokens, private keys or file content. Treat its metadata as
 account-private. Do not paste bearer credentials or full reports into logs/issues.
+
+## Server-only presentation archive
+
+`POST /api/v1/devices/<UUID>/set-archive` is separate from retire/restore.
+See the [exact request/response contract](DEVICE-ARCHIVE-DESIGN.md#implemented-server-state-and-transaction).
+Every request requires desired `archived` plus fresh `expected_archive_revision`,
+`expected_repair_revision`, `expected_last_seen_at` and `expected_node_id`.
+The nullable observations must be explicitly present, even when null. The body
+is capped at 4096 bytes and unknown fields are rejected. Foreign and absent
+targets return 404 identically, invalid credentials 401, and stale observations,
+repeated desired state or archiving the actor's current device return 409.
+Unarchive of the current device is allowed; a device-less owner credential has
+no inferred current installation exclusion.
+
+Only archive state/revision and an opaque ID/state/revision audit record change.
+Distinct keys, revoked identities and retired identities may be archived or
+unarchived; no credential is restored or disabled. Login never clears archive.
+All roots remain in `/roots`, browsing and destination pickers. Older clients
+ignore the additive report fields and still show all identities. No client
+archive action/confirmation/section is implemented in this server slice. After
+ambiguous acknowledgement, reload the report rather than blindly retrying.
 
 ## Retire one duplicate
 
@@ -200,6 +222,22 @@ self/chain rejection, and security revocation after retirement. A one-connection
 router regression bounds token creation, retirement, restoration and revocation;
 a populated 0008-to-0009 upgrade fixture checks legacy duplicate/root/history/
 revocation preservation, additive defaults and old INSERT/UPDATE compatibility.
+
+Additional archive cases included from `crates/backend/tests/cases/device_archive*.rs`
+exercise the real router: bounded strict payloads (explicit null versus omission),
+owner/foreign/foreign-admin/absent/current guards, stale archive/repair/activity/root
+observations, repeated and simultaneous writes, explicit reversal, device-less
+credentials, retired/revoked security separation and rollback on audit failure.
+A held real account lock plus PostgreSQL blocking-state observation exercises
+actor token revocation/expiry and device revocation/retirement while waiting;
+a real root-bootstrap writer winning the gate invalidates an absent mapping.
+A one-connection pool bounds report/write/read-back. Whole account/device/token
+and namespace snapshots, retained sealed names and two empty-file manifest
+revisions verify metadata preservation and HTTP manifest read/local decryption.
+The populated upgrade fixture now also checks 0009-to-0010 defaults, unchanged
+retirement/security metadata and old INSERT/UPDATE behavior. Nonempty article
+content, installed lifecycle, UI and lost-response transport acceptance are not
+claimed by these archive regressions.
 
 Run through the repository's canonical isolated wrapper (not concurrently with
 another check in the same worktree): `bash scripts/dev-check.sh rust`.
