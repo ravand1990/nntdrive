@@ -15,6 +15,7 @@ import 'package:uuid/uuid.dart';
 import 'api.dart';
 import 'account_roots.dart';
 import 'device_onboarding.dart';
+import 'device_review_dialog.dart';
 import 'install_identity.dart';
 import 'device_name.dart';
 import 'keyfile_refresh.dart';
@@ -3234,58 +3235,41 @@ class _FilesPageState extends State<FilesPage> {
   Future<void> _showDevices() async {
     _dismissDetails();
     _advanceNavigation();
-    try {
-      final devices = await _api.devices();
-      final roots = await widget.operations.run(widget.session.handle, () =>
-        AccountRootsService(api: _api,
+    final generation = _navigationGeneration;
+    var repairAttempted = false;
+    final result = await showDialog<Object>(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => DeviceReviewDialog(
+        api: _api, operations: widget.operations, handle: widget.session.handle,
+        canRotate: widget.onRotateAccountKey != null,
+        onRepairAttempt: () => repairAttempted = true,
+        loadRoots: () => AccountRootsService(api: _api,
           sealName: (id, name) => NativeBridge.instance.sealName(widget.session.handle, id, name),
           openName: (id, sealed) => NativeBridge.instance.openName(widget.session.handle, id, sealed),
-        ).refresh());
-      if (!mounted) return;
-      await showDialog<void>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: const Text('Devices'),
-          content: SizedBox(
-            width: 520,
-            child: ListView(
-              shrinkWrap: true,
-              children: devices
-                  .map((d) => ListTile(
-                        leading: Icon(d.revoked ? Icons.block : Icons.devices),
-                        title: Text('${roots.where((r) => r.deviceId == d.id).firstOrNull?.deviceName ?? 'Device'} (${d.platform})'),
-                        subtitle: Text(d.revoked ? 'revoked' : d.id),
-                        trailing: d.revoked
-                            ? null
-                            : TextButton(
-                                onPressed: () async {
-                                  final revoked = await _api.revokeDevice(d.id);
-                                  if (!context.mounted) return;
-                                  Navigator.pop(context);
-                                  await _afterDeviceRevoked(revoked);
-                                },
-                                child: const Text('Revoke'),
-                              ),
-                      ))
-                  .toList(),
-            ),
-          ),
-          actions: [
-            if (widget.onRotateAccountKey != null)
-              TextButton(
-                onPressed: () {
-                  Navigator.pop(context);
-                  unawaited(_rotateKeyNow());
-                },
-                child: const Text('Rotate account key'),
-              ),
-            TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close')),
-          ],
-        ),
-      );
-    } catch (e) {
-      _showError(e);
+        ).refresh(),
+      ),
+    );
+    if (!mounted) return;
+    if (repairAttempted && !widget.session.search.closed &&
+        generation == _navigationGeneration) {
+      try {
+        await widget.operations.run(widget.session.handle, () async {
+          if (!mounted || widget.session.search.closed || generation != _navigationGeneration) return;
+          await _sync.refreshAccountRoots();
+          if (_sync.rootsError != null) throw StateError('Retained-space refresh unavailable');
+          if (!mounted || widget.session.search.closed || generation != _navigationGeneration) return;
+          await _refreshNow();
+        });
+      } catch (_) {
+        if (mounted && !widget.session.search.closed) {
+          _showError('Retained-space refresh unavailable. Refresh My files before further actions.');
+        }
+      }
     }
+    if (!mounted || widget.session.search.closed) return;
+    if (result is DeviceRevokeResult) await _afterDeviceRevoked(result);
+    if (result == 'rotate') await _rotateKeyNow();
   }
 
   /// Asks the user to rotate the account key after a revoke that needs it.

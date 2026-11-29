@@ -151,6 +151,7 @@ class _MoveDialogState extends State<MoveDialog> {
     if (root == null) return null;
     if (root.isGlobal) return 'Global space · synced on every device';
     if (root.deviceRevoked) return 'Device space · device revoked, files remain';
+    if (root.deviceRetired) return 'Device space · device retired, files remain';
     if (root.stale) return 'Device space · device offline, files remain';
     return 'Device space · on demand on this device';
   }

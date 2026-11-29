@@ -213,8 +213,55 @@ class RewindResult {
       );
 }
 
+bool _deviceUuid(String value) => RegExp(
+    r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$').hasMatch(value);
+
+/// Account-private observations, retained only in session RAM.
+class DeviceRepairInfo {
+  DeviceRepairInfo.fromJson(Map<String, dynamic> j)
+      : id = j['id'] as String, platform = j['platform'] as String,
+        current = j['current'] as bool, publicKey = j['public_key'] as String,
+        validPublicKey = j['valid_public_key'] as bool,
+        sameKeyCount = j['same_key_count'] as int,
+        duplicateCandidate = j['duplicate_candidate'] as bool,
+        revision = j['repair_revision'] as int,
+        nodeId = j['node_id'] as String?,
+        createdAt = j['created_at'] as String,
+        lastSeenAt = j['last_seen_at'] as String?,
+        revokedAt = j['revoked_at'] as String?,
+        retiredAt = j['retired_at'] as String?,
+        retiredTo = j['retired_to'] as String? {
+    if (!_deviceUuid(id) || revision < 0 || sameKeyCount < 1 ||
+        platform.length > 128 || publicKey.length > 512 ||
+        (retiredTo != null && !_deviceUuid(retiredTo!)) ||
+        ((retiredTo == null) != (retiredAt == null))) {
+      throw const FormatException('Invalid device report');
+    }
+  }
+  final String id, platform, publicKey, createdAt;
+  final String? nodeId, lastSeenAt, revokedAt, retiredAt, retiredTo;
+  final bool current, validPublicKey, duplicateCandidate;
+  final int revision, sameKeyCount;
+  bool get retired => retiredTo != null;
+  bool get revoked => revokedAt != null;
+  bool get live => !retired && !revoked;
+  bool get hasValidKey {
+    try {
+      return validPublicKey && base64Decode(publicKey).length == 32;
+    } catch (_) { return false; }
+  }
+  bool canUseCanonical(DeviceRepairInfo canonical, {required bool restore}) =>
+      !current && !revoked && id != canonical.id && canonical.live &&
+      hasValidKey && canonical.hasValidKey && publicKey == canonical.publicKey &&
+      (restore ? retiredTo == canonical.id : !retired);
+}
+
 class DeviceInfo {
-  DeviceInfo(this.id, this.name, this.platform, this.revoked, this.current);
+  DeviceInfo(this.id, this.name, this.platform, this.revoked, this.current,
+      {this.retiredTo, this.retiredAt});
+  final String? retiredTo;
+  final String? retiredAt;
+  bool get retired => retiredAt != null || retiredTo != null;
   final String id;
   final String name;
   final String platform;
@@ -227,6 +274,8 @@ class DeviceInfo {
         j['platform'] as String? ?? '',
         j['revoked_at'] != null,
         j['current'] as bool? ?? false,
+        retiredTo: j['retired_to'] as String?,
+        retiredAt: j['retired_at'] as String?,
       );
 }
 
@@ -266,6 +315,9 @@ class AccountRoot {
     this.devicePlatform,
     this.deviceLastSeenAt,
     this.deviceRevoked = false,
+    this.deviceRetired = false,
+    this.deviceRetiredTo,
+    this.deviceRetiredAt,
     this.stale = false,
   });
 
@@ -279,6 +331,9 @@ class AccountRoot {
   final String? devicePlatform;
   final DateTime? deviceLastSeenAt;
   final bool deviceRevoked;
+  final bool deviceRetired;
+  final String? deviceRetiredTo;
+  final String? deviceRetiredAt;
   final bool stale;
 
   bool get isGlobal => kind == 'global';
@@ -296,6 +351,9 @@ class AccountRoot {
         deviceLastSeenAt:
             DateTime.tryParse(j['device_last_seen_at'] as String? ?? ''),
         deviceRevoked: j['device_revoked'] as bool? ?? false,
+        deviceRetired: j['device_retired'] == true,
+        deviceRetiredTo: j['device_retired_to'] as String?,
+        deviceRetiredAt: j['device_retired_at'] as String?,
         stale: j['stale'] as bool? ?? false,
       );
 }
@@ -719,6 +777,84 @@ class ApiClient {
     return (j['devices'] as List? ?? [])
         .map((d) => DeviceInfo.fromJson(d as Map<String, dynamic>))
         .toList();
+  }
+
+  /// Bounded, fail-closed report. Never falls back to legacy /devices repair.
+  Future<List<DeviceRepairInfo>> duplicateDeviceReport({bool Function()? shouldContinue}) async {
+    try {
+      final rows = <DeviceRepairInfo>[];
+      final ids = <String>{};
+      String? after;
+      for (var page = 0; page < 10; page++) {
+        if (shouldContinue != null && !shouldContinue()) throw StateError('review closed');
+        final j = await _repairRequest('GET', '/devices/duplicate-report', after: after);
+        final devices = j['devices'] as List;
+        if (devices.length > 100 || !j.containsKey('next')) throw StateError('report');
+        for (final value in devices) {
+          final device = DeviceRepairInfo.fromJson(value as Map<String, dynamic>);
+          if (!ids.add(device.id) ||
+              (rows.isNotEmpty && device.id.compareTo(rows.last.id) <= 0)) {
+            throw StateError('report');
+          }
+          rows.add(device);
+        }
+        final next = j['next'] as String?;
+        if (next == null) return List.unmodifiable(rows);
+        if (!_deviceUuid(next) || devices.isEmpty || next != rows.last.id || next == after) {
+          throw StateError('report');
+        }
+        after = next;
+      }
+      throw StateError('report');
+    } catch (_) {
+      throw ApiException(0, 'device_review',
+          'Device review unavailable or exceeds the safe report limit. Upgrade all backend replicas and reload.');
+    }
+  }
+
+  Future<void> repairDevice(DeviceRepairInfo target, DeviceRepairInfo canonical,
+      {required bool restore}) async {
+    try {
+      if (!target.canUseCanonical(canonical, restore: restore)) throw StateError('guard');
+      final result = await _repairRequest('POST',
+          '/devices/${target.id}/${restore ? 'restore' : 'retire'}', body: {
+        'canonical_device_id': canonical.id,
+        'expected_revision': target.revision,
+        'canonical_revision': canonical.revision,
+      });
+      if (result['device_id'] != target.id ||
+          result['retired_to'] != (restore ? null : canonical.id) ||
+          result['repair_revision'] != target.revision + 1 ||
+          result['tokens_restored'] != false) {
+        throw StateError('acknowledgement');
+      }
+      accountChanged();
+    } catch (_) {
+      throw ApiException(0, 'device_review',
+          'Outcome unconfirmed. Reload the report and inspect the exact target, canonical and revision before another explicit action. Old tokens are never restored.');
+    }
+  }
+
+  Future<Map<String, dynamic>> _repairRequest(String method, String path,
+      {String? after, Map<String, dynamic>? body}) async {
+    final request = http.Request(method, _uri(path, after == null ? null : {'after': after}))
+      ..headers.addAll(_headers);
+    if (body != null) request.body = jsonEncode(body);
+    final client = authTransport ?? http.Client();
+    try {
+      return await (() async {
+      final response = await client.send(request);
+      final bytes = <int>[];
+      await for (final chunk in response.stream) {
+        if (bytes.length + chunk.length > 262144) throw StateError('response limit');
+        bytes.addAll(chunk);
+      }
+      if (response.statusCode != 200) throw StateError('request refused');
+      return jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
+      })().timeout(const Duration(seconds: 30));
+    } finally {
+      if (authTransport == null) client.close();
+    }
   }
 
   /// Revokes a device and reports whether the account key now needs rotating.
