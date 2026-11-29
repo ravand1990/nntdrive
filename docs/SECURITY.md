@@ -125,6 +125,20 @@ after retirement. Already admitted ordinary requests are not forcibly cancelled;
 SSE retains its documented bounded revalidation lease. This does not rotate the
 AMK, retract already downloaded data, or authorize cleanup on old backend replicas.
 
+## Presentation-only device archive (#234 server slice)
+
+The bounded duplicate report exposes independent `archived_at`/`archive_revision`
+metadata. The set-archive operation validates fresh archive, repair, last-seen and
+explicit nullable root observations under the existing namespace/account gate,
+then writes only archive metadata and an opaque ID/state/revision audit event.
+The acting credential is revalidated on that transaction connection after the
+gate, including invalidations while waiting. Tenant scope and the current-device
+archive exclusion apply; a device-less owner credential has no inferred active
+installation. An archive is not a security action: it does not revoke/restore
+tokens, alter enrollment, bypass same-key retirement, hide roots or change data.
+Login does not implicitly unarchive. The client archive action/section remains
+unimplemented; see [server contract and proposed UI](DEVICE-ARCHIVE-DESIGN.md).
+
 ## Live event-stream authorization
 
 `GET /api/v1/events/stream` revalidates the original token ID, SHA-256 digest,

@@ -1,5 +1,36 @@
 # Project status
 
+## Server-only identity archival (#234 bounded slice)
+
+Migration 0010 and the bounded duplicate report expose `archived_at` and
+`archive_revision`; `POST /devices/<UUID>/set-archive` requires explicit fresh
+archive/repair/last-seen/root observations. Tenant-scoped archive/unarchive
+serializes with root bootstrap under the established namespace/account gate and
+revalidates the actor on its transaction connection after waiting. It changes
+only presentation metadata and an opaque audit record, never authentication,
+same-key retirement, roots or encrypted history. See
+[the server contract and proposed client flow](DEVICE-ARCHIVE-DESIGN.md).
+
+The 19 focused disposable PostgreSQL device-privacy regressions pass, including
+six archive regressions and the populated migration extension. Archive coverage
+includes strict bounded observations, tenant/current/stale/repeated/reversal
+cases, actor invalidation while waiting at the gate, real root creation, a
+one-connection pool, audit-failure rollback and unchanged metadata plus retained
+empty-file manifest read/decryption. The initial router regression failed on
+baseline with 404 instead of 200; separately removing post-gate revalidation
+made a revoked waiting actor receive 200 instead of 401. The guard was restored.
+Nonempty article-content, lost-response transport, installed and UI acceptance
+are not established by these tests. The pinned `bash scripts/dev-check.sh rust`
+run passes formatting, workspace check, Clippy (`-D warnings`) and all workspace
+tests: 244 passed, zero failed, one existing ignored test, no database skips
+(Rust 1.99.1 / PostgreSQL 16.15).
+
+Flutter archive confirmation and the archived section are **not implemented**;
+existing clients continue showing all identities and roots. This slice does not
+infer distinct-key installation identity, satisfy literal historical
+one-row-per-install acceptance, or authorize production cleanup. Installed
+acceptance remains #237 and #234 stays open.
+
 ## Reversible same-key device retirement (#234 bounded slice)
 
 The backend now provides an authenticated, same-account read-only device/key/root
@@ -13,8 +44,8 @@ remain enforced. See [review and repair](DEVICE-REPAIR.md).
 
 New disposable PostgreSQL router regressions cover report paging/read-only scope,
 retirement/reversal, encrypted-tree/history preservation, token invalidation,
-concurrency, tenant/conflict rejection and security revocation. The 13 focused
-disposable PostgreSQL device-privacy regressions pass, including
+concurrency, tenant/conflict rejection and security revocation. The original 13
+focused disposable PostgreSQL device-privacy regressions pass, including
 bounded one-connection token/repair/revocation operations and populated 0008-to-0009
 upgrade preservation/defaults/legacy-writer compatibility. Removing the same-key
 guard produces an erroneous 200 instead of 409; restoring separate-pool

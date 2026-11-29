@@ -1,7 +1,8 @@
 # Historical distinct-key device review (#234)
 
-Status: **proposed implementation contract; not implemented or enabled**.
-This document records the next bounded slice of
+Status: **server schema/report and guarded set-archive operation implemented;
+client archive review/presentation remains proposed and is not enabled**.
+This document records the bounded server slice and the remaining client contract of
 [#234](https://github.com/ravand1990/nntdrive/issues/234). It does not approve a
 production repair, identify physical installations, change issue acceptance, or
 replace the [implemented same-key repair protocol](DEVICE-REPAIR.md).
@@ -46,34 +47,44 @@ Unreviewed identities stay separate. The UI must not call the resulting count
   each client and lose the owner's review on reinstall. Prefer a small
   account-scoped server observation flag with opaque IDs only.
 
-## Proposed state and transaction (not an existing API)
+## Implemented server state and transaction
 
-Add an additive, tenant-scoped presentation state with `archived_at` (nullable)
-and `archive_revision` (nonnegative, initially zero) per device. Do not reuse
-`retired_to`, rewrite a public key or attach a canonical. Migration must preserve
-all existing rows, security flags, tokens, roots and encrypted history; old
-writers inserting devices receive unarchived defaults.
+Migration 0010 adds tenant-scoped presentation state with `archived_at` (nullable)
+and `archive_revision` (nonnegative, initially zero) per device. It does not reuse
+`retired_to`, rewrite a public key or attach a canonical. Existing rows, security
+flags, tokens, roots and encrypted history are preserved; old writers inserting
+devices receive unarchived defaults.
 
-A future dedicated set-archive operation accepts one target opaque device ID,
-an explicit desired boolean and fresh observations: archive revision, repair
-revision, last-seen value and retained-root mapping (including explicit absence).
-These are proposed request semantics, **not callable endpoint instructions**.
-Use strict bounded fields/body and reject unknown fields. The response exposes
-only the target ID, archive state and new archive revision; no private labels,
-keys, tokens, filenames or diagnostic SQL.
+`POST /api/v1/devices/<device UUID>/set-archive` accepts at most 4096 bytes,
+rejects unknown fields, and requires every field below (including explicit null
+for an observed absent last-seen/root mapping):
 
-Authenticate with existing account credentials and resolve every lookup by
-`account_id`. An administrator does not gain cross-account access. Serialize
-read/check/update under the existing account gate used by enrollment, repair and
-security revocation; use the existing transaction connection, not a second pool
-connection. After acquiring the account gate, revalidate the acting credential
-on that transaction connection (the existing `Auth::revalidate_on` pattern)
-before reading/checking/updating the target. Reject credentials revoked, retired
-or expired while waiting, without archive or audit writes. Read/lock the target
-and compare all captured observations before
-updating. The implementation must first trace root-creation writers: either
-serialize root mapping changes under that gate too, or add a consistent shared
-lock before claiming atomic mapping validation. No ad-hoc lock-order reversal.
+```json
+{
+  "archived": true,
+  "expected_archive_revision": 0,
+  "expected_repair_revision": 0,
+  "expected_last_seen_at": null,
+  "expected_node_id": null
+}
+```
+
+Use fresh report observations, not these example defaults. Revisions must be
+nonnegative signed 64-bit integers; timestamps are RFC3339 and node IDs UUIDs
+(non-nil when present). The response is exactly `{device_id, archived_at,
+archive_revision}`. It contains no labels, keys, tokens, filenames or SQL.
+The additive report fields do not change its 100-row cursor bound.
+
+The operation authenticates with existing account credentials and resolves every
+lookup by `account_id`; administrator status does not grant cross-account access.
+It uses `lock_namespace` in the established advisory-lock → account-row → device-row
+order. Root bootstrap is the sole production `account_roots` insertion path and
+already takes this same gate before checking/creating roots; absence and existing
+mapping validation therefore serialize atomically with root creation. It calls
+`Auth::revalidate_on` on the existing transaction connection after the gate and
+before target lookup. Actors revoked, retired or expired while waiting are
+rejected with no archive or audit writes. No second pool connection is acquired.
+
 
 Reject absent/foreign targets without exposing their existence; reject stale
 state, repeated same-state writes and archiving the credential's current device.
@@ -94,7 +105,7 @@ chunk references, namespace events, subscriptions or client preferences. Failed
 writes roll back completely. An archive does not block token minting, root
 reuse, file access or sync; security controls remain independently available.
 
-## Owner flow, boundaries and reversal
+## Proposed client owner flow (not implemented)
 
 1. Load the bounded report and fresh root/label observations using existing
    session admission/drain. Keep labels in RAM. Incomplete/malformed reports or
@@ -145,7 +156,10 @@ cross-version UI consistency or one-row-per-physical-install guarantee follows.
 
 ## Verification contract before enabling
 
-These are required tests for the future implementation, **not test results**.
+The table is the full server/client verification contract, **not a claim that all
+rows have been executed**. The server-only regressions are listed in
+[device repair verification](DEVICE-REPAIR.md#disposable-verification); UI,
+installed and nonempty-content acceptance remain separate.
 Use synthetic data and disposable PostgreSQL/mock transport only; no production
 cleanup is authorized by this design.
 
@@ -188,5 +202,5 @@ prove two keys are one install, reassign roots, consolidate histories or fulfill
 #234's literal historical one-row-per-physical-install criterion. Keep the parent
 open until that remaining requirement is implemented safely or the coordinator
 explicitly resolves the evidence limitation. A documentation merge is not that
-decision. No implementation, installed acceptance or production repair is claimed
-by this document.
+decision. Server support does not implement the proposed client action or archived
+section, and does not claim installed acceptance or production repair.

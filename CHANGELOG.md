@@ -8,6 +8,8 @@ release workflow refuses to publish if the entry is missing.
 
 ### Features
 
+- Added server-only presentation archival for an explicitly chosen device identity (#234 bounded slice): additive `archived_at`/`archive_revision` report metadata and a tenant-scoped, body-bounded set-archive operation guarded by fresh archive/repair/last-seen/root observations and post-gate actor revalidation. Archive/unarchive changes no security, credentials, roots, files or history and never permits distinct-key retirement. Flutter archive confirmation/section UI is not implemented; historical physical-install inference and installed acceptance (#237) remain open.
+
 - **Manage devices → Open retained space** enables explicit owner inspection of unambiguously mapped spaces, including distinct-key and revoked/retired identities. Navigation rechecks exact opaque root/owner IDs and authenticates the fresh label inside session admission/drain; missing, replaced, duplicate or unreadable roots fail closed. No identity/file/root writes, heuristic grouping, merge or distinct-key retirement/archival operation; installed acceptance remains unverified (#234/#237).
 
 - Device owner review now groups only explicit server-declared retirement links under the exact live canonical ID, with a retained-identity count and expandable children. Retained metadata, restoration and separate security actions remain accessible; anomalous links and revoked identities stay visible separately. Similar names/platforms/keys never create a group. This read-only presentation changes no roots, files, history or repair gates; historical distinct-key decisions (#234) and installed acceptance (#237) remain open.

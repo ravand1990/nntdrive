@@ -29,6 +29,7 @@ pub async fn report(
     let rows = sqlx::query(
         "SELECT d.id, d.platform, d.created_at, d.last_seen_at, d.revoked_at,
                 d.retired_at, d.retired_to, d.repair_revision, d.public_key,
+                d.archived_at, d.archive_revision,
                 r.node_id,
                 (SELECT count(*) FROM devices m WHERE m.account_id=d.account_id
                     AND m.public_key=d.public_key) AS same_key_count
@@ -59,6 +60,8 @@ pub async fn report(
                 "revoked_at": r.get::<Option<DateTime<Utc>>,_>("revoked_at"),
                 "retired_at": r.get::<Option<DateTime<Utc>>,_>("retired_at"),
                 "retired_to": r.get::<Option<Uuid>,_>("retired_to"),
+                "archive_revision": r.get::<i64,_>("archive_revision"),
+                "archived_at": r.get::<Option<DateTime<Utc>>,_>("archived_at"),
                 "repair_revision": r.get::<i64,_>("repair_revision"),
                 "node_id": r.get::<Option<Uuid>,_>("node_id"),
                 "current": Some(r.get::<Uuid,_>("id")) == auth.device_id,
