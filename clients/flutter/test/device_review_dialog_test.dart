@@ -30,6 +30,8 @@ class ReviewApi extends ApiClient {
   bool corruptRoots = false;
   int revokes = 0;
   int extraSecurityRows = 0;
+  List<DeviceRepairInfo>? reportRows;
+  List<AccountRoot>? retainedRoots;
   Completer<void>? wait;
   Completer<void>? writeWait;
   @override
@@ -40,6 +42,7 @@ class ReviewApi extends ApiClient {
     reads++;
     if (reportFailure != null) throw StateError(reportFailure!);
     await wait?.future;
+    if (reportRows != null) return reportRows!;
     final row = deviceRow(targetId, revision: revision, retired: retired)
       ..['node_id'] = 'retained-node';
     return [
@@ -79,6 +82,7 @@ class ReviewApi extends ApiClient {
     expect(admission.active, 1);
     rootReads++;
     if (corruptRoots) throw StateError('PRIVATE_CORRUPT_LABEL');
+    if (retainedRoots != null) return retainedRoots!;
     return [
       AccountRoot(
         rootId: 'root',
@@ -173,6 +177,9 @@ void main() {
   }
 
   Future<void> select(WidgetTester t, bool restore) async {
+    if (restore && find.text('Review restoration').evaluate().isEmpty) {
+      await tap(t, 'Show retained identities (1)');
+    }
     await tap(t, restore ? 'Review restoration' : 'Review retirement');
     final f = find.widgetWithText(
       OutlinedButton,
@@ -182,6 +189,161 @@ void main() {
     await t.tap(f);
     await t.pumpAndSettle();
   }
+
+  for (final width in [800.0, 360.0]) {
+    testWidgets('exact retirement group expands and restores at $width', (
+      t,
+    ) async {
+      final api = ReviewApi(Admission())..retired = true;
+      await open(t, api: api, width: width, scale: width == 360 ? 2 : 1);
+      expect(find.textContaining('CURRENT · LIVE'), findsOneWidget);
+      expect(find.textContaining('ID: $targetId'), findsNothing);
+      expect(find.text('Review restoration'), findsNothing);
+      expect(find.text('Show retained identities (1)'), findsOneWidget);
+      expect(
+        find.textContaining('not proof of one installation'),
+        findsOneWidget,
+      );
+      final reads = api.reads;
+      await tap(t, 'Show retained identities (1)');
+      expect(find.textContaining('ID: $targetId'), findsOneWidget);
+      expect(
+        find.textContaining('Retained space: retained-node'),
+        findsOneWidget,
+      );
+      expect(find.text('Security revoke…'), findsNWidgets(2));
+      expect(api.reads, reads);
+      expect(api.writes, 0);
+      await tap(t, 'Hide retained identities (1)');
+      expect(find.textContaining('ID: $targetId'), findsNothing);
+      await select(t, true);
+      expect(api.writes, 0); // Expanding/selecting is read-only.
+      await tap(t, 'Confirm restore');
+      expect(api.writes, 1);
+      expect(api.retired, false);
+      expect(find.textContaining('ID: $targetId'), findsOneWidget);
+      expect(find.text('Show retained identities (1)'), findsNothing);
+      expect(t.takeException(), isNull);
+    });
+  }
+
+  testWidgets(
+    'same label platform and even key do not infer retirement links',
+    (t) async {
+      const third = '00000000-0000-4000-8000-000000000003';
+      final api = ReviewApi(Admission())
+        ..reportRows = [
+          device(targetId),
+          device(canonicalId),
+          device(third, key: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='),
+        ]
+        ..retainedRoots = [
+          for (final id in [targetId, canonicalId, third])
+            AccountRoot(
+              rootId: id,
+              kind: 'device',
+              nodeId: id,
+              nameEnc: 'sealed',
+              deviceId: id,
+              deviceName: 'Same local label',
+            ),
+        ];
+      await open(t, api: api);
+      for (final id in [targetId, canonicalId, third]) {
+        expect(find.textContaining('ID: $id'), findsOneWidget);
+      }
+      expect(find.text('Same local label'), findsNWidgets(3));
+      expect(find.textContaining('Unlinked identity'), findsNWidgets(3));
+      expect(find.textContaining('Show retained identities'), findsNothing);
+      expect(api.writes, 0);
+    },
+  );
+
+  testWidgets('each exact canonical owns only its declared children', (
+    t,
+  ) async {
+    const otherCanonical = '00000000-0000-4000-8000-000000000003';
+    const childA = '00000000-0000-4000-8000-000000000004';
+    const childB = '00000000-0000-4000-8000-000000000005';
+    final api = ReviewApi(Admission())
+      ..reportRows = [
+        device(targetId, retired: true),
+        device(canonicalId, current: true),
+        device(otherCanonical),
+        device(childA, retired: true),
+        DeviceRepairInfo.fromJson(
+          deviceRow(childB, retired: true)..['retired_to'] = otherCanonical,
+        ),
+      ];
+    await open(t, api: api);
+    expect(find.text('Show retained identities (2)'), findsOneWidget);
+    expect(find.text('Show retained identities (1)'), findsOneWidget);
+    await tap(t, 'Show retained identities (2)');
+    expect(find.textContaining('ID: $targetId'), findsOneWidget);
+    expect(find.textContaining('ID: $childA'), findsOneWidget);
+    expect(find.textContaining('ID: $childB'), findsNothing);
+    await tap(t, 'Show retained identities (1)');
+    expect(find.textContaining('ID: $childB'), findsOneWidget);
+    await tap(t, 'Reload report');
+    for (final id in [targetId, childA, childB]) {
+      expect(find.textContaining('ID: $id'), findsNothing);
+    }
+    expect(api.reads, 2);
+    expect(api.writes, 0);
+  });
+
+  testWidgets('expanded retired child retains separate security revocation', (
+    t,
+  ) async {
+    final api = ReviewApi(Admission())..retired = true;
+    await open(t, api: api);
+    await tap(t, 'Show retained identities (1)');
+    final security = find.widgetWithText(TextButton, 'Security revoke…').last;
+    await t.ensureVisible(security);
+    await t.tap(security);
+    await t.pumpAndSettle();
+    expect(find.textContaining('Revoke $targetId?'), findsOneWidget);
+    await tap(t, 'Security revoke');
+    expect(api.revokes, 1);
+    expect(api.writes, 0);
+  });
+
+  testWidgets('orphan self chain and revoked references remain separate', (
+    t,
+  ) async {
+    const ids = [
+      '00000000-0000-4000-8000-000000000003',
+      '00000000-0000-4000-8000-000000000004',
+      '00000000-0000-4000-8000-000000000005',
+      '00000000-0000-4000-8000-000000000006',
+      '00000000-0000-4000-8000-000000000007',
+      '00000000-0000-4000-8000-000000000008',
+    ];
+    DeviceRepairInfo linked(String id, String to, {bool revoked = false}) =>
+        DeviceRepairInfo.fromJson(
+          deviceRow(id, retired: true, revoked: revoked)..['retired_to'] = to,
+        );
+    final api = ReviewApi(Admission())
+      ..reportRows = [
+        device(canonicalId, current: true),
+        linked(ids[0], '00000000-0000-4000-8000-000000000009'), // Missing.
+        linked(ids[1], ids[1]), // Self-reference.
+        linked(ids[2], ids[3]), linked(ids[3], canonicalId), // Chain.
+        device(ids[4], revoked: true), linked(ids[5], ids[4]),
+        linked(targetId, canonicalId, revoked: true),
+      ];
+    await open(t, api: api, width: 360, scale: 2);
+    for (final id in [canonicalId, targetId, ...ids]) {
+      expect(find.textContaining('ID: $id'), findsOneWidget);
+    }
+    expect(find.textContaining('Show retained identities'), findsNothing);
+    expect(
+      find.textContaining('Retirement link not grouped'),
+      findsNWidgets(6),
+    );
+    expect(t.takeException(), isNull);
+    expect(api.writes, 0);
+  });
 
   testWidgets(
     'explicit canonical, cancel, retire, fresh restore, idle admission free',

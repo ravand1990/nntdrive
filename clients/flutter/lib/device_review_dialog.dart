@@ -38,6 +38,7 @@ class _DeviceReviewDialogState extends State<DeviceReviewDialog> {
   bool _busy = true;
   bool _fresh = false;
   int _generation = 0;
+  final Set<String> _expandedRetirements = {};
 
   @override
   void initState() {
@@ -89,6 +90,7 @@ class _DeviceReviewDialogState extends State<DeviceReviewDialog> {
       _notice = null;
       _securityFresh = false;
       _securityPage = 0;
+      _expandedRetirements.clear();
     });
     try {
       await widget.operations.run(widget.handle, () async {
@@ -285,7 +287,74 @@ class _DeviceReviewDialogState extends State<DeviceReviewDialog> {
     );
   }
 
-  Widget _device(DeviceRepairInfo d) {
+  // A presentation of exact server links only, never install/key inference.
+  // Keep anomalous links and security-revoked identities outside collapsed groups.
+  List<Widget> _deviceRows() {
+    final byId = {for (final d in _devices) d.id: d};
+    final referenced = {
+      for (final d in _devices)
+        if (d.retiredTo != null) d.retiredTo!,
+    };
+    final groups = <String, List<DeviceRepairInfo>>{};
+    final grouped = <String>{};
+    for (final d in _devices) {
+      final canonical = byId[d.retiredTo];
+      if (d.retired &&
+          !d.revoked &&
+          !referenced.contains(d.id) &&
+          canonical != null &&
+          canonical.live &&
+          canonical.id != d.id) {
+        groups.putIfAbsent(canonical.id, () => []).add(d);
+        grouped.add(d.id);
+      }
+    }
+    final generation = _generation;
+    return [
+      for (final d in _devices)
+        if (!grouped.contains(d.id)) ...[
+          _device(
+            d,
+            linkNotice: d.retired
+                ? 'Retirement link not grouped: missing, self, chained or security-revoked identity. Inspect the exact IDs; no retained identity was removed.'
+                : groups.containsKey(d.id)
+                ? null
+                : 'Unlinked identity · no server-declared retirement group. Similar labels, platforms or keys do not prove one installation.',
+          ),
+          if (groups[d.id] case final children?)
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Server-declared retirement group · ${children.length} retained identities. Linked only to ID ${d.id}; not proof of one installation. All retained spaces remain accessible from My files.',
+                ),
+                TextButton(
+                  style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+                  onPressed: _busy
+                      ? null
+                      : () {
+                          if (!mounted || generation != _generation || _busy) {
+                            return;
+                          }
+                          setState(() {
+                            if (!_expandedRetirements.remove(d.id)) {
+                              _expandedRetirements.add(d.id);
+                            }
+                          });
+                        },
+                  child: Text(
+                    '${_expandedRetirements.contains(d.id) ? 'Hide' : 'Show'} retained identities (${children.length})',
+                  ),
+                ),
+                if (_expandedRetirements.contains(d.id))
+                  for (final child in children) _device(child),
+              ],
+            ),
+        ],
+    ];
+  }
+
+  Widget _device(DeviceRepairInfo d, {String? linkNotice}) {
     final generation = _generation;
     final root = _roots.where((r) => r.deviceId == d.id).firstOrNull;
     final candidates = _devices.where(
@@ -318,6 +387,7 @@ class _DeviceReviewDialogState extends State<DeviceReviewDialog> {
                   ? 'Same-valid-key candidate (${d.sameKeyCount} reported identities), not proof of one physical installation.'
                   : 'No validated duplicate candidate. Distinct keys require manual owner review.',
             ),
+            if (linkNotice != null) Text(linkNotice),
             Wrap(
               spacing: 8,
               children: [
@@ -459,7 +529,7 @@ class _DeviceReviewDialogState extends State<DeviceReviewDialog> {
               if (_target != null)
                 _confirmation(_target!)
               else
-                for (final device in _devices) _device(device),
+                ..._deviceRows(),
               if (_devices.isEmpty && _securityDevices.isNotEmpty) ...[
                 Text(
                   'Security-only devices: ${_securityDevices.length}. Showing page ${_securityPage + 1}, up to 100 identities per page.',
