@@ -27,7 +27,10 @@ whether any ordinary guarded client file moves are appropriate. This API refuses
 to retire or merge distinct keys. There is no automatic orphan deletion, key
 replacement, SQL reassignment or heuristic bypass. Broader owner-confirmed
 orphan archiving/UI needs a separate design decision; this slice cannot make the
-original distinct-key rows confidently duplicate.
+original distinct-key rows confidently duplicate. The proposed
+[historical identity archive contract](DEVICE-ARCHIVE-DESIGN.md) separates
+owner-selected presentation from identity, security and file mutations; it is
+not implemented or enabled, and does not relax this API's same-key guard.
 
 ## Read-only report
 
