@@ -1,7 +1,8 @@
 # Duplicate-device review and reversible retirement (#234)
 
-This is an explicit account-owner API operation, not an automatic merge, a
-lost-device security action, or an installed-client cleanup wizard. Upgrade all
+This is an explicit account-owner operation, not an automatic merge or a
+lost-device security action. Flutter exposes a bounded review dialog; installed
+cleanup/lifecycle acceptance remains unverified. Upgrade all
 backend replicas before use; old binaries do not enforce retirement. Take the
 normal metadata backup first. Never test against production/user data.
 
@@ -77,7 +78,7 @@ non-revoked retired matches and can select the unique remaining live canonical.
 Revoked identities remain in resolution even if retired, so retirement cannot
 hide a security revocation. An explicit already-known live ID retains the
 existing enrollment behavior. Older clients may ignore the new marker and still
-show every retained row/root; one-entry-per-install UI filtering is not provided.
+show every retained row/root; automatic one-entry-per-install filtering is not provided.
 
 ## Reverse retirement
 
@@ -113,6 +114,42 @@ operation is needed. Unchanged root/node IDs, encrypted names and version histor
 are the data-preservation contract; retirement is not disk reclamation or AMK
 rotation. For a genuinely lost/compromised device, use security revocation and
 client key rotation instead, not this cleanup action.
+
+## Flutter owner-review flow
+
+Open **Manage devices** from the browser's navigation/More menu. The report
+shows the opaque ID, platform, current/live/revoked/retired state, repair revision,
+creation/last-seen times and retained space. Authenticated labels are decrypted
+locally; reports, labels and public keys are not newly persisted or logged.
+Retired spaces remain in My files and destination pickers with an explicit
+marker, not hidden or combined with the canonical space.
+
+For a same-valid-key candidate other than the current device, choose **Review
+retirement**, explicitly select a live canonical and then **Confirm retirement**.
+No canonical is selected automatically. Cancel does not send a write. For a
+retired row, **Review restoration** requires the recorded canonical and another
+explicit confirmation. Both revisions come from the displayed report. Success
+is reported only after fresh target/canonical observations and retained-root
+ID/envelope/retirement-marker checks. This is not a content/history audit.
+Ambiguous writes disable further repair until **Reload report**; no automatic
+retry is performed. Closing after any admitted repair attempt refreshes shared
+root/browser observations unless navigation/session closure has superseded it.
+
+Reports stop at ten 100-row pages, 256 KiB per response and a 30-second request
+deadline; invalid/repeated cursors or malformed rows fail without partial repair
+results. If reporting or label decryption is unavailable, the existing `/devices`
+endpoint supplies **security-only** controls (100 displayed rows per page; the
+legacy response itself is still unpaginated/unbounded). This fallback never
+enables retirement/restoration. **Security revoke** separately confirms a
+lost/compromised-device action and retains the existing account-key rotation
+prompt; matching public keys are not a reason to use that security action.
+
+Narrow/enlarged-text, real loopback API payloads, ambiguity, stale callback,
+canonical-state changes, shared-marker refresh and session admission/drain are
+covered by client regressions. Installed lifecycle, data-preservation and
+accessibility acceptance remain #237. Distinct-key orphan archiving and
+one-row grouping still need an explicit safe owner-review design on #234;
+manual review guidance is not an automatic repair of historical distinct keys.
 
 ## Disposable verification
 

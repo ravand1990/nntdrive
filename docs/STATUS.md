@@ -22,11 +22,34 @@ revalidation makes the one-connection regression time out. Both guards were
 restored before final verification. Workspace formatting/check/Clippy pass;
 full canonical suite results are recorded in the issue/PR handoff.
 
+Flutter **Manage devices** now provides explicit same-valid-key canonical
+selection and confirmation, guarded retirement/restoration, and fresh target,
+canonical and retained-root marker checks before claiming verified read-back.
+An ambiguous result disables repair until explicit reload; no write is retried.
+The dialog keeps reports/names in session RAM and admits HTTP/decryption/read-back
+through session drain without holding an idle review open. Retirement markers
+survive root-name decryption and appear in browser labels, space notices and
+destination pickers. After any admitted repair attempt, closing refreshes shared
+root/browser observations, including when acknowledgement was lost. Existing
+security revocation/key-rotation controls remain separate and available through
+a security-only legacy list if the report or root decryption fails; that fallback
+cannot enable retirement/restoration. The report is capped at ten 100-row pages
+and 256 KiB/page with 30-second request deadlines. Legacy `/devices` remains
+unpaginated on the wire; its fallback display pages 100 rows at a time.
+
+Loopback HTTP tests verify exact guarded payloads, pagination, malformed/oversize
+responses, conflicts and ambiguous acknowledgements. Widget/production FilesPage
+tests cover explicit choice/cancel, retire/restore, narrow 200% text, stale
+callbacks, disposal/drain, legacy security fallback, canonical read-back changes
+and shared-root refresh. Original-behaviour and targeted sabotage regressions
+fail before restored focused tests and analysis pass; complete canonical results
+are recorded in the issue/PR handoff.
+
 Legacy Flutter regenerated keys as well as IDs, so its distinct-key orphans
 cannot be confidently linked from platform/name. These require explicit manual
-account-owner review, not heuristic merge/retirement. There is no cleanup UI or
-one-row filtering in older clients, no root reassignment or reclaimed space,
-and no installed acceptance (#237). These are remaining #234 scope/decision gaps,
+account-owner review, not heuristic merge/retirement. There is no automatic
+one-row filtering, root reassignment or reclaimed-space claim, and no installed
+acceptance (#237). Broader distinct-key orphan decisions remain #234 scope gaps,
 not claims that every historical orphan is automatically repairable.
 
 ## Backend device identity prevention (#234 partial)
@@ -58,7 +81,7 @@ invalid state and independent endpoints/accounts. The original login flow failed
 the reuse regression (both ID and public key differed). See
 [install identity boundaries](SECURITY.md#flutter-install-identity-234-partial).
 The new bounded repair slice above supersedes the earlier absence of repair;
-distinct-key orphan decisions and client presentation remain open on #234. Installed restart/update/
+distinct-key orphan decisions remain open on #234. Installed restart/update/
 sign-out acceptance has not been run and remains #237; no deployment or release
 acceptance is implied.
 

@@ -8,7 +8,9 @@ release workflow refuses to publish if the entry is missing.
 
 ### Features
 
-- Added a same-account paginated read-only device/key/root report and explicit same-key duplicate retirement/restoration API (#234 bounded repair). Revision guards reject stale/conflicting, cross-account, revoked, current-device and chained changes. Retired roots stay listed with explicit markers; encrypted files, names, history and ownership are untouched. Retirement invalidates tokens and reversal never resurrects them. Historical distinct-key orphans require manual account-owner review, never platform/name inference or automatic merging; cleanup UI and installed acceptance remain open.
+- Added a same-account paginated read-only device/key/root report and explicit same-key duplicate retirement/restoration API (#234 bounded repair). Revision guards reject stale/conflicting, cross-account, revoked, current-device and chained changes. Retired roots stay listed with explicit markers; encrypted files, names, history and ownership are untouched. Retirement invalidates tokens and reversal never resurrects them. Historical distinct-key orphans require manual account-owner review, never platform/name inference or automatic merging; broader orphan handling and installed acceptance remain open.
+
+- **Manage devices** now offers explicit owner review, canonical selection and confirmed same-valid-key retirement/restoration using guarded revisions, followed by target/canonical/retained-space read-back. Retired spaces remain accessible and labelled in browsing and destination pickers; shared markers refresh after acknowledged or ambiguous repair attempts. Security revocation and key rotation remain separate, with a security-only legacy listing when repair reporting or label decryption is unavailable. No automatic write retries, root/file merging, deletion or preference changes; historical distinct-key decisions and installed lifecycle acceptance remain #234/#237.
 
 ## [0.38.1] - 2026-11-29
 

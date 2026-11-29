@@ -129,6 +129,8 @@ class AccountRootsService {
       devicePlatform: root.devicePlatform,
       deviceLastSeenAt: root.deviceLastSeenAt,
       deviceRevoked: root.deviceRevoked, stale: root.stale,
+      deviceRetired: root.deviceRetired, deviceRetiredTo: root.deviceRetiredTo,
+      deviceRetiredAt: root.deviceRetiredAt,
     )).toList();
   }
 
@@ -175,7 +177,8 @@ class AccountRootsService {
 String accountRootLabel(AccountRoot root) {
   if (root.isGlobal) return globalRootName;
   final name = root.deviceName ?? '';
-  return name.isEmpty ? deviceRootFallbackName : name;
+  final label = name.isEmpty ? deviceRootFallbackName : name;
+  return root.deviceRetired ? '$label (retired)' : label;
 }
 
 /// Plain-language availability of a fixed root. Stale roots stay usable; the
@@ -183,6 +186,7 @@ String accountRootLabel(AccountRoot root) {
 String accountRootStatus(AccountRoot root) {
   if (root.isGlobal) return 'Shared with every device';
   if (root.deviceRevoked) return 'Device revoked · files remain available';
+  if (root.deviceRetired) return 'Device retired · retained files remain available';
   if (root.stale) return 'Device offline · files remain available';
   return 'On demand on this account';
 }
@@ -254,6 +258,10 @@ String? staleSpaceWriteNotice(AccountRoot? root) {
   if (root.deviceRevoked) {
     return '$name was revoked, so nothing on it syncs these files again. '
         'Changes you make here stay on the server.';
+  }
+  if (root.deviceRetired) {
+    return '$name is retired. Its retained space remains accessible; no files '
+        'were merged or deleted. Its old tokens remain revoked even after restoration.';
   }
   if (!root.stale) return null;
   return '$name is offline. Changes you make here are kept, and if that device '

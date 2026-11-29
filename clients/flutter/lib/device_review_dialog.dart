@@ -1,0 +1,511 @@
+import 'package:flutter/material.dart';
+
+import 'api.dart';
+import 'account_roots.dart';
+import 'session_operations.dart';
+
+/// All observations stay in RAM. Idle owner review never holds session admission.
+class DeviceReviewDialog extends StatefulWidget {
+  const DeviceReviewDialog({
+    super.key,
+    required this.api,
+    required this.operations,
+    required this.handle,
+    required this.loadRoots,
+    this.canRotate = false,
+    this.onRepairAttempt,
+  });
+  final ApiClient api;
+  final SessionOperations operations;
+  final int handle;
+  final Future<List<AccountRoot>> Function() loadRoots;
+  final bool canRotate;
+  final VoidCallback? onRepairAttempt;
+
+  @override
+  State<DeviceReviewDialog> createState() => _DeviceReviewDialogState();
+}
+
+class _DeviceReviewDialogState extends State<DeviceReviewDialog> {
+  List<DeviceRepairInfo> _devices = [];
+  List<AccountRoot> _roots = [];
+  List<DeviceInfo> _securityDevices = [];
+  bool _securityFresh = false;
+  int _securityPage = 0;
+  DeviceRepairInfo? _target;
+  String? _canonical;
+  String? _notice;
+  bool _busy = true;
+  bool _fresh = false;
+  int _generation = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _reload();
+  }
+
+  @override
+  void dispose() {
+    _generation++;
+    super.dispose();
+  }
+
+  Future<void> _read(int generation) async {
+    if (!mounted || generation != _generation) return;
+    final devices = await widget.api.duplicateDeviceReport(
+      shouldContinue: () => mounted && generation == _generation,
+    );
+    if (!mounted || generation != _generation) return;
+    final roots = await widget.loadRoots();
+    if (!mounted || generation != _generation) return;
+    _devices = devices;
+    _roots = roots;
+    _fresh = true;
+    _securityDevices = devices
+        .map(
+          (d) => DeviceInfo(
+            d.id,
+            'Device',
+            d.platform,
+            d.revoked,
+            d.current,
+            retiredTo: d.retiredTo,
+            retiredAt: d.retiredAt,
+          ),
+        )
+        .toList();
+    _securityFresh = true;
+  }
+
+  Future<void> _reload() async {
+    if (!mounted) return;
+    final generation = ++_generation;
+    setState(() {
+      _busy = true;
+      _fresh = false;
+      _target = null;
+      _canonical = null;
+      _notice = null;
+      _securityFresh = false;
+      _securityPage = 0;
+    });
+    try {
+      await widget.operations.run(widget.handle, () async {
+        try {
+          await _read(generation);
+        } catch (_) {
+          if (!mounted || generation != _generation) return;
+          _devices = [];
+          _roots = [];
+          _notice =
+              'Duplicate repair unavailable. Security-only listing; no retirement or restoration is enabled. Upgrade all backend replicas or repair unreadable labels before duplicate review.';
+          final devices = await widget.api.devices();
+          if (!mounted || generation != _generation) return;
+          _securityDevices = devices;
+          _securityFresh = true;
+        }
+      });
+    } catch (_) {
+      if (mounted) {
+        _notice =
+            'Device review unavailable. Upgrade all backend replicas if needed. Reload before acting; no legacy repair fallback is used.';
+      }
+    } finally {
+      if (mounted && generation == _generation) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _repair() async {
+    if (!mounted) return;
+    final target = _target;
+    final canonical = _devices.where((d) => d.id == _canonical).firstOrNull;
+    if (_busy ||
+        !_fresh ||
+        target == null ||
+        canonical == null ||
+        !target.canUseCanonical(canonical, restore: target.retired)) {
+      return;
+    }
+    final priorRoot = _roots.where((r) => r.deviceId == target.id).firstOrNull;
+    final generation = ++_generation;
+    setState(() {
+      _busy = true;
+      _fresh = false;
+      _target = null;
+      _canonical = null;
+    });
+    try {
+      await widget.operations.run(widget.handle, () async {
+        widget.onRepairAttempt?.call();
+        await widget.api.repairDevice(
+          target,
+          canonical,
+          restore: target.retired,
+        );
+        if (!mounted || generation != _generation) return;
+        await _read(generation);
+        if (!mounted || generation != _generation) return;
+        final observed = _devices.where((d) => d.id == target.id).firstOrNull;
+        final observedCanonical = _devices
+            .where((d) => d.id == canonical.id)
+            .firstOrNull;
+        final root = _roots.where((r) => r.deviceId == target.id).firstOrNull;
+        if (observedCanonical == null ||
+            !observedCanonical.live ||
+            !observedCanonical.hasValidKey ||
+            observedCanonical.publicKey != canonical.publicKey ||
+            observedCanonical.revision != canonical.revision ||
+            observed == null ||
+            observed.revoked ||
+            observed.publicKey != target.publicKey ||
+            observed.nodeId != target.nodeId ||
+            observed.revision != target.revision + 1 ||
+            observed.retiredTo != (target.retired ? null : canonical.id) ||
+            (target.nodeId != null &&
+                (root == null ||
+                    root.nodeId != target.nodeId ||
+                    root.rootId != priorRoot?.rootId ||
+                    root.nameEnc != priorRoot?.nameEnc ||
+                    root.deviceRetired != !target.retired ||
+                    root.deviceRetiredTo != observed.retiredTo))) {
+          throw StateError('Read-back mismatch');
+        }
+      });
+      if (mounted) {
+        _notice =
+            'Verified refreshed device and retained-space markers. Old tokens remain revoked; no files or preferences were changed.';
+      }
+    } catch (_) {
+      if (mounted) {
+        _fresh = false;
+        _notice =
+            'Outcome unconfirmed. Reload and inspect the target ID, canonical ID, revisions and retained space before any new explicit action. No automatic retry was made.';
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _revoke(String id) async {
+    if (!mounted ||
+        _busy ||
+        !_securityFresh ||
+        !_securityDevices.any((d) => d.id == id && !d.revoked)) {
+      return;
+    }
+    final generation = _generation;
+    // Security revocation is deliberately not duplicate retirement.
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Security revoke?'),
+        content: SingleChildScrollView(
+          child: Text(
+            'Revoke $id? This is for a lost or compromised device, not duplicate cleanup. Rotate the account key afterwards.',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Security revoke'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted ||
+        generation != _generation ||
+        confirmed != true ||
+        _busy ||
+        !_securityFresh) {
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _fresh = false;
+      _target = null;
+    });
+    _securityFresh = false;
+    try {
+      final result = await widget.operations.run(
+        widget.handle,
+        () => widget.api.revokeDevice(id),
+      );
+      if (mounted) Navigator.pop(context, result);
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _notice =
+              'Security revocation outcome unconfirmed. Reload before acting. Account key rotation may still be needed.';
+        });
+      }
+    }
+  }
+
+  Widget _securityDevice(DeviceInfo d) {
+    final generation = _generation;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'ID: ${d.id}\nPlatform: ${d.platform}\n'
+              '${d.current ? 'CURRENT · ' : ''}${d.revoked
+                  ? 'REVOKED'
+                  : d.retired
+                  ? 'RETIRED'
+                  : 'Not security-revoked'}'
+              '${d.revoked && d.retired ? ' · RETIRED' : ''}'
+              '${d.retiredTo == null ? '' : '\nRetired to: ${d.retiredTo}'}',
+            ),
+            const Text(
+              'Security-only metadata. No decrypted label or duplicate evidence is available. Retained files remain accessible from My files.',
+            ),
+            if (!d.revoked)
+              TextButton(
+                onPressed: !_busy && _securityFresh
+                    ? () {
+                        if (mounted && generation == _generation) {
+                          _revoke(d.id);
+                        }
+                      }
+                    : null,
+                child: const Text('Security revoke…'),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _device(DeviceRepairInfo d) {
+    final generation = _generation;
+    final root = _roots.where((r) => r.deviceId == d.id).firstOrNull;
+    final candidates = _devices.where(
+      (c) => d.canUseCanonical(c, restore: d.retired),
+    );
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              root == null ? 'Device' : accountRootLabel(root),
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            Text(
+              'ID: ${d.id}\nPlatform: ${d.platform}\n'
+              '${d.current ? 'CURRENT · ' : ''}${d.revoked
+                  ? 'REVOKED'
+                  : d.retired
+                  ? 'RETIRED'
+                  : 'LIVE'}'
+              '${d.revoked && d.retired ? ' · RETIRED' : ''}\nRevision: ${d.revision}\n'
+              'Created: ${d.createdAt}\nLast seen: ${d.lastSeenAt ?? 'unknown'}'
+              '${d.retiredTo == null ? '' : '\nRetired to: ${d.retiredTo}'}'
+              '${root == null ? '\nNo retained space reported' : '\nRetained space: ${root.nodeId} · ${accountRootStatus(root)}'}',
+            ),
+            Text(
+              d.hasValidKey && d.duplicateCandidate
+                  ? 'Same-valid-key candidate (${d.sameKeyCount} reported identities), not proof of one physical installation.'
+                  : 'No validated duplicate candidate. Distinct keys require manual owner review.',
+            ),
+            Wrap(
+              spacing: 8,
+              children: [
+                if (!d.current && !d.revoked && candidates.isNotEmpty)
+                  TextButton(
+                    onPressed: !_busy && _fresh
+                        ? () {
+                            if (!mounted ||
+                                generation != _generation ||
+                                _busy ||
+                                !_fresh) {
+                              return;
+                            }
+                            setState(() {
+                              _target = d;
+                              _canonical = null;
+                            });
+                          }
+                        : null,
+                    child: Text(
+                      d.retired ? 'Review restoration' : 'Review retirement',
+                    ),
+                  ),
+                if (!d.revoked)
+                  TextButton(
+                    onPressed: !_busy && _securityFresh
+                        ? () {
+                            if (mounted && generation == _generation) {
+                              _revoke(d.id);
+                            }
+                          }
+                        : null,
+                    child: const Text('Security revoke…'),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _confirmation(DeviceRepairInfo target) {
+    final generation = _generation;
+    final selectedCanonical = _canonical;
+    final candidates = _devices
+        .where((c) => target.canUseCanonical(c, restore: target.retired))
+        .toList();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          '${target.retired ? 'Restore' : 'Retire'} target ${target.id}\nTarget revision: ${target.revision}',
+          style: Theme.of(context).textTheme.titleMedium,
+        ),
+        const Text(
+          'Explicitly select the live same-valid-key canonical. A copied identity may belong to a separately used installation. Do not retire it merely because keys match.',
+        ),
+        for (final c in candidates)
+          OutlinedButton(
+            onPressed: _busy
+                ? null
+                : () {
+                    if (!mounted ||
+                        generation != _generation ||
+                        !identical(_target, target) ||
+                        !_fresh) {
+                      return;
+                    }
+                    setState(() => _canonical = c.id);
+                  },
+            child: Text(
+              '${_canonical == c.id ? 'SELECTED · ' : 'Select · '}${c.id}\n${c.platform}${c.current ? ' · CURRENT' : ''} · revision ${c.revision}',
+            ),
+          ),
+        Text(
+          target.retired
+              ? 'Restoration clears only retirement. Old tokens stay revoked. Sign in explicitly with the restored ID and unchanged key; missing-ID sign-in may become ambiguous.'
+              : 'Retirement permanently revokes target tokens. Every root, file, key, version and preference stays unchanged and accessible. This is not security revocation or disk reclamation.',
+        ),
+        Wrap(
+          spacing: 8,
+          children: [
+            TextButton(
+              onPressed: _busy
+                  ? null
+                  : () {
+                      if (!mounted ||
+                          generation != _generation ||
+                          !identical(_target, target)) {
+                        return;
+                      }
+                      setState(() {
+                        _target = null;
+                        _canonical = null;
+                      });
+                    },
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: !_busy && _fresh && _canonical != null
+                  ? () {
+                      if (!mounted ||
+                          generation != _generation ||
+                          !identical(_target, target) ||
+                          _canonical != selectedCanonical) {
+                        return;
+                      }
+                      _repair();
+                    }
+                  : null,
+              child: Text(
+                target.retired ? 'Confirm restore' : 'Confirm retirement',
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => PopScope(
+    canPop: !_busy,
+    child: AlertDialog(
+      title: const Text('Devices · owner review'),
+      content: SizedBox(
+        width: 600,
+        child: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Retained spaces remain accessible from My files. Identical valid public keys are candidates, not physical-install proof. For distinct-key historical rows, open/decrypt retained spaces locally and inspect files/history. Only the owner can decide ordinary guarded file moves; never automatically merge or delete roots, files or preferences. For lost devices use separate security revocation and key rotation. Reports are paginated observations, not an atomic snapshot (limit 1,000 identities).',
+              ),
+              if (_busy) const LinearProgressIndicator(),
+              if (_notice != null)
+                Text(_notice!, key: const ValueKey('device-review-notice')),
+              if (_target != null)
+                _confirmation(_target!)
+              else
+                for (final device in _devices) _device(device),
+              if (_devices.isEmpty && _securityDevices.isNotEmpty) ...[
+                Text(
+                  'Security-only devices: ${_securityDevices.length}. Showing page ${_securityPage + 1}, up to 100 identities per page.',
+                ),
+                Wrap(
+                  children: [
+                    TextButton(
+                      onPressed: !_busy && _securityPage > 0
+                          ? () => setState(() => _securityPage--)
+                          : null,
+                      child: const Text('Previous devices'),
+                    ),
+                    TextButton(
+                      onPressed:
+                          !_busy &&
+                              (_securityPage + 1) * 100 <
+                                  _securityDevices.length
+                          ? () => setState(() => _securityPage++)
+                          : null,
+                      child: const Text('Next devices'),
+                    ),
+                  ],
+                ),
+                for (final device
+                    in _securityDevices.skip(_securityPage * 100).take(100))
+                  _securityDevice(device),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _busy ? null : _reload,
+          child: const Text('Reload report'),
+        ),
+        if (widget.canRotate)
+          TextButton(
+            onPressed: _busy ? null : () => Navigator.pop(context, 'rotate'),
+            child: const Text('Rotate account key'),
+          ),
+        TextButton(
+          onPressed: _busy ? null : () => Navigator.pop(context),
+          child: const Text('Close'),
+        ),
+      ],
+    ),
+  );
+}
