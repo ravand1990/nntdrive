@@ -37,6 +37,14 @@ cannot enable retirement/restoration. The report is capped at ten 100-row pages
 and 256 KiB/page with 30-second request deadlines. Legacy `/devices` remains
 unpaginated on the wire; its fallback display pages 100 rows at a time.
 
+Device review now collapses server-declared retired children under their exact
+live canonical ID, with an explicit retained-identity count and Show/Hide
+controls. Expanded children keep their existing metadata, restoration and
+security actions. Missing/self/chained references and security-revoked rows stay
+separate and visibly flagged; unlinked same-name/platform/key rows are never
+grouped by similarity. This RAM-only presentation writes nothing and leaves
+every retained root independently accessible in My files and destination pickers.
+
 Loopback HTTP tests verify exact guarded payloads, pagination, malformed/oversize
 responses, conflicts and ambiguous acknowledgements. Widget/production FilesPage
 tests cover explicit choice/cancel, retire/restore, narrow 200% text, stale
@@ -48,8 +56,8 @@ are recorded in the issue/PR handoff.
 Legacy Flutter regenerated keys as well as IDs, so its distinct-key orphans
 cannot be confidently linked from platform/name. These require explicit manual
 account-owner review, not heuristic merge/retirement. There is no automatic
-one-row filtering, root reassignment or reclaimed-space claim, and no installed
-acceptance (#237). Broader distinct-key orphan decisions remain #234 scope gaps,
+one-row-per-install inference, root reassignment or reclaimed-space claim, and no
+installed acceptance (#237). Broader distinct-key orphan decisions remain #234 scope gaps,
 not claims that every historical orphan is automatically repairable.
 
 ## Backend device identity prevention (#234 partial)

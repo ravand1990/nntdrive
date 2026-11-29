@@ -124,6 +124,19 @@ locally; reports, labels and public keys are not newly persisted or logged.
 Retired spaces remain in My files and destination pickers with an explicit
 marker, not hidden or combined with the canonical space.
 
+The review dialog presents each live canonical once, with an explicit count and
+**Show retained identities (N)** / **Hide retained identities (N)** control for
+its server-declared retired children. Children start collapsed; expanding shows
+their unchanged IDs, retained-space metadata, restoration and separate security
+actions. This is a read-only presentation of exact `retired_to` IDs, not proof
+of an installation or a new retirement decision. No platform, decrypted label
+or public-key similarity creates a group. Unlinked identities remain separate,
+including historical distinct-key rows. Missing/self/chained links and
+security-revoked identities or canonicals remain separate and visibly flagged;
+no chain is followed or flattened. Reload collapses groups again. Expanding or
+collapsing sends no request and changes no root, file, history or repair guard.
+All retained spaces remain independently accessible from My files and pickers.
+
 For a same-valid-key candidate other than the current device, choose **Review
 retirement**, explicitly select a live canonical and then **Confirm retirement**.
 No canonical is selected automatically. Cancel does not send a write. For a
@@ -148,8 +161,11 @@ Narrow/enlarged-text, real loopback API payloads, ambiguity, stale callback,
 canonical-state changes, shared-marker refresh and session admission/drain are
 covered by client regressions. Installed lifecycle, data-preservation and
 accessibility acceptance remain #237. Distinct-key orphan archiving and
-one-row grouping still need an explicit safe owner-review design on #234;
-manual review guidance is not an automatic repair of historical distinct keys.
+one-row-per-install acceptance still need an explicit safe owner-review design
+on #234; exact retirement-link presentation is not an automatic repair or a
+physical-install grouping of historical distinct keys. Widget regressions cover
+collapsed counts, exact canonical membership, expansion/restoration/security
+access, unrelated same-label/platform identities, anomalous links and 200% text.
 
 ## Disposable verification
 
