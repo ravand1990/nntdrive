@@ -37,6 +37,9 @@ success, legacy fallback or automatic retry for either protocol.
 | POST | `/auth/logout` | — |
 | GET | `/me` | account, quota, usage, devices |
 | GET | `/devices` | device list |
+| GET | `/devices/duplicate-report?after=<uuid>` | read-only account device/key/root report, 100 rows and `next` cursor |
+| POST | `/devices/{id}/retire` | `{canonical_device_id, expected_revision, canonical_revision}`; mark one identical-key duplicate retired, invalidate its tokens, retain all roots/files |
+| POST | `/devices/{id}/restore` | same guarded body; clear retirement only, never restore revoked credentials |
 | DELETE | `/devices/{id}` | revoke device + tokens; response says key rotation is required |
 | GET | `/account/keyfile` | `{keyfile, recovery_kit}`; both are client-encrypted |
 | POST | `/account/keyfile` | `{keyfile, expected_epoch, recovery_kit?}` → `{epoch, already_applied?}` |
@@ -61,8 +64,20 @@ legacy key matches return 409 unless an explicit matching live ID is supplied.
 Resolution and insertion serialize per account across current backend replicas;
 old backend/direct database writers do not honor this application gate. No
 legacy duplicates or roots are automatically merged/deleted. Login without any
-`device` continues to mint a device-less token. Client persistence and reversible
-legacy repair are still unfinished on #234.
+`device` continues to mint a device-less token. Flutter now persists the enrollment
+ID/public key per endpoint/account. Non-revoked retired rows are excluded from
+missing/unknown-ID resolution; explicit retired IDs return 401. Revoked retired
+rows remain in resolution so retirement cannot bypass security revocation.
+
+See [duplicate-device repair](DEVICE-REPAIR.md) for the full report, guarded
+retirement/reversal protocol, conflicts and manual account-owner review. Both
+identities must have identical valid stored keys and be live; self/current-device,
+retired canonical, dependency chains and stale revisions are refused (409),
+foreign/absent IDs return 404. Reports and repair are same-account even for admins.
+`/me` and `/devices` add `retired_at`, `retired_to` and `repair_revision` without
+hiding retained rows. Restoration cannot undo security revocation and never
+resurrects old tokens. Old clients generated distinct keys as well as IDs; these
+cannot be identified as one install from names/platforms and are not merged.
 
 Legacy `device.name` input is accepted but discarded, not stored or echoed.
 `/me` and `/devices` return `Device` in compatibility name fields. Migration 0008
@@ -100,7 +115,9 @@ partial unique indexes.
 
 Listed roots include `root_id`, `kind`, `node_id`, `name_enc`, `created_at`,
 `device_id`, `device_name`, `device_platform`, `device_last_seen_at`,
-`device_revoked` and `stale`. `device_name` is a deprecated placeholder (`Device`
+`device_revoked`, `device_retired`, `device_retired_at`, `device_retired_to` and
+`stale`. Retirement also marks a root stale but never hides or reassigns it.
+`device_name` is a deprecated placeholder (`Device`
 for device roots, null for Global), never the private display label; clients
 open `name_enc` locally. A device root stays listed after its device goes
 offline or is revoked; `stale` is a coarse marker computed from a revoked device

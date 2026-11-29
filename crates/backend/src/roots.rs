@@ -150,7 +150,8 @@ pub async fn list_roots(State(state): State<AppState>, auth: Auth) -> ApiResult<
         "SELECT r.id, r.kind, r.node_id, f.name_enc, f.created_at, r.device_id,
                 CASE WHEN d.id IS NOT NULL THEN 'Device'::text END AS device_name,
                 d.platform AS device_platform,
-                d.last_seen_at AS device_last_seen_at, d.revoked_at AS device_revoked_at
+                d.last_seen_at AS device_last_seen_at, d.revoked_at AS device_revoked_at,
+                d.retired_at AS device_retired_at, d.retired_to AS device_retired_to
          FROM account_roots r
          JOIN files f ON f.account_id = r.account_id AND f.id = r.node_id AND f.deleted = FALSE
          LEFT JOIN devices d ON d.account_id = r.account_id AND d.id = r.device_id
@@ -166,9 +167,11 @@ pub async fn list_roots(State(state): State<AppState>, auth: Auth) -> ApiResult<
         .map(|r| {
             let kind: String = r.get("kind");
             let revoked_at: Option<DateTime<Utc>> = r.get("device_revoked_at");
+            let retired_at: Option<DateTime<Utc>> = r.get("device_retired_at");
             let last_seen_at: Option<DateTime<Utc>> = r.get("device_last_seen_at");
             let stale = kind == "device"
                 && (revoked_at.is_some()
+                    || retired_at.is_some()
                     || last_seen_at
                         .is_none_or(|seen| (now - seen).num_seconds() > DEVICE_ONLINE_WINDOW_SECS));
             json!({
@@ -182,6 +185,9 @@ pub async fn list_roots(State(state): State<AppState>, auth: Auth) -> ApiResult<
                 "device_platform": r.get::<Option<String>, _>("device_platform"),
                 "device_last_seen_at": last_seen_at,
                 "device_revoked": revoked_at.is_some(),
+                "device_retired": retired_at.is_some(),
+                "device_retired_at": retired_at,
+                "device_retired_to": r.get::<Option<Uuid>, _>("device_retired_to"),
                 "stale": stale,
             })
         })

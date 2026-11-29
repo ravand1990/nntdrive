@@ -106,7 +106,24 @@ from preferences. If creation succeeded but the response was lost, use sign-in.
 No token, password, verifier, recovery code, private key or confirmed label goes
 in the install record. Existing naming confirmation remains independently keyed
 to server/account/device/root and is never copied to a newly adopted identity.
-Legacy repair and installed lifecycle acceptance (#237) remain separate.
+Installed lifecycle acceptance (#237) remains separate. See
+[duplicate-device repair](DEVICE-REPAIR.md) for the bounded legacy repair API.
+Identical valid public keys are only duplicate-enrollment candidates, not proof
+of device-key possession or the same physical install. Earlier clients generated
+distinct keys on each login; platform/name similarity is never a repair guard.
+Distinct-key orphan spaces require manual account-owner review, not automatic merge.
+
+Retirement is separate from device security revocation. It retains every encrypted
+root/file and marks a duplicate as retired to an explicit live same-account,
+same-key canonical. Its tokens are revoked permanently; restoration clears only
+retirement metadata. General request and SSE admission reject retired devices;
+enrollment refuses explicit retired IDs. Revoked retired rows remain visible to
+key resolution, and security-revoked identities cannot be restored by repair.
+Enrollment, additional-token minting, retirement and device revocation use the
+account gate so a pre-admitted mint cannot publish a usable bound credential
+after retirement. Already admitted ordinary requests are not forcibly cancelled;
+SSE retains its documented bounded revalidation lease. This does not rotate the
+AMK, retract already downloaded data, or authorize cleanup on old backend replicas.
 
 ## Live event-stream authorization
 

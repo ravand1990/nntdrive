@@ -6,6 +6,10 @@ release workflow refuses to publish if the entry is missing.
 
 ## [Unreleased]
 
+### Features
+
+- Added a same-account paginated read-only device/key/root report and explicit same-key duplicate retirement/restoration API (#234 bounded repair). Revision guards reject stale/conflicting, cross-account, revoked, current-device and chained changes. Retired roots stay listed with explicit markers; encrypted files, names, history and ownership are untouched. Retirement invalidates tokens and reversal never resurrects them. Historical distinct-key orphans require manual account-owner review, never platform/name inference or automatic merging; cleanup UI and installed acceptance remain open.
+
 ## [0.38.1] - 2026-11-29
 
 ### Bug fixes
