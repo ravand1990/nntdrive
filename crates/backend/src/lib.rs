@@ -4,6 +4,7 @@
 pub mod admin;
 pub mod api;
 pub mod auth;
+pub mod device_repair;
 pub mod error;
 pub mod jobs;
 pub mod rewind;
@@ -32,6 +33,15 @@ pub fn app(state: state::AppState) -> Router {
         .route("/auth/logout", post(auth::logout))
         .route("/me", get(auth::me))
         .route("/devices", get(auth::list_devices))
+        .route("/devices/duplicate-report", get(device_repair::report))
+        .route(
+            "/devices/{id}/retire",
+            post(device_repair::retire).layer(axum::extract::DefaultBodyLimit::max(4096)),
+        )
+        .route(
+            "/devices/{id}/restore",
+            post(device_repair::restore).layer(axum::extract::DefaultBodyLimit::max(4096)),
+        )
         .route("/devices/{id}", delete(auth::revoke_device))
         .route(
             "/account/keyfile",

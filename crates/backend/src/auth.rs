@@ -19,6 +19,9 @@ type DeviceListRow = (
     String,
     Option<DateTime<Utc>>,
     Option<DateTime<Utc>>,
+    Option<DateTime<Utc>>,
+    Option<Uuid>,
+    i64,
 );
 type DeviceListFullRow = (
     Uuid,
@@ -27,6 +30,9 @@ type DeviceListFullRow = (
     DateTime<Utc>,
     Option<DateTime<Utc>>,
     Option<DateTime<Utc>>,
+    Option<DateTime<Utc>>,
+    Option<Uuid>,
+    i64,
 );
 
 #[derive(Clone)]
@@ -52,6 +58,17 @@ impl Auth {
     /// Recheck the exact credential and tenant captured at request admission.
     /// Query the shared database so invalidations on other replicas are visible.
     pub(crate) async fn revalidate(&self, state: &AppState) -> ApiResult<()> {
+        self.revalidate_on(&state.pool).await
+    }
+
+    /// Reuse a transaction's connection after acquiring the account gate. Taking
+    /// another pool connection here can deadlock even a single request when the
+    /// pool has one connection, or exhaust larger pools under concurrent load.
+    /// Expiry uses wall-clock time, not the transaction's pre-lock start time.
+    pub(crate) async fn revalidate_on<'e>(
+        &self,
+        executor: impl sqlx::PgExecutor<'e>,
+    ) -> ApiResult<()> {
         let valid: bool = sqlx::query_scalar(
             "SELECT EXISTS (
                 SELECT 1 FROM api_tokens t JOIN accounts a ON a.id = t.account_id
@@ -59,15 +76,15 @@ impl Auth {
                 WHERE t.id = $1 AND t.account_id = $2 AND t.token_hash = $3
                   AND t.device_id IS NOT DISTINCT FROM $4
                   AND t.revoked_at IS NULL AND NOT a.disabled
-                  AND (t.expires_at IS NULL OR t.expires_at > now())
-                  AND (t.device_id IS NULL OR (d.id IS NOT NULL AND d.revoked_at IS NULL))
+                  AND (t.expires_at IS NULL OR t.expires_at > clock_timestamp())
+                  AND (t.device_id IS NULL OR (d.id IS NOT NULL AND d.revoked_at IS NULL AND d.retired_at IS NULL))
             )",
         )
         .bind(self.token_id)
         .bind(self.account_id)
         .bind(self.token_hash.0.as_slice())
         .bind(self.device_id)
-        .fetch_one(&state.pool)
+        .fetch_one(executor)
         .await?;
         if !valid {
             return Err(ApiError::Unauthorized);
@@ -99,7 +116,9 @@ impl FromRequestParts<AppState> for Auth {
         let row = sqlx::query_as::<_, (Uuid, Uuid, Option<Uuid>, bool, bool, Option<i64>)>(
             "SELECT t.id, a.id, t.device_id, a.is_admin, a.disabled, a.quota_bytes
              FROM api_tokens t JOIN accounts a ON a.id = t.account_id
+             LEFT JOIN devices d ON d.id = t.device_id AND d.account_id = a.id
              WHERE t.token_hash = $1 AND t.revoked_at IS NULL
+               AND (t.device_id IS NULL OR (d.id IS NOT NULL AND d.revoked_at IS NULL AND d.retired_at IS NULL))
                AND (t.expires_at IS NULL OR t.expires_at > now())",
         )
         .bind(hash.as_slice())
@@ -385,6 +404,14 @@ pub async fn create_token(
     }
     let token = random_token();
     let id = Uuid::new_v4();
+    // Serialize additional bound credentials with retirement/revocation, so a
+    // request admitted before retirement cannot mint a token after invalidation.
+    let mut tx = state.pool.begin().await?;
+    sqlx::query("SELECT id FROM accounts WHERE id=$1 FOR UPDATE")
+        .bind(auth.account_id)
+        .fetch_one(&mut *tx)
+        .await?;
+    auth.revalidate_on(&mut *tx).await?;
     let expires: DateTime<Utc> = sqlx::query_scalar(
         "INSERT INTO api_tokens (id, account_id, device_id, token_hash, scope, expires_at)
          VALUES ($1, $2, $3, $4, 'client', now() + interval '90 days')
@@ -394,8 +421,9 @@ pub async fn create_token(
     .bind(auth.account_id)
     .bind(auth.device_id)
     .bind(sha256(token.as_bytes()).as_slice())
-    .fetch_one(&state.pool)
+    .fetch_one(&mut *tx)
     .await?;
+    tx.commit().await?;
     Ok((
         StatusCode::CREATED,
         Json(json!({
@@ -423,7 +451,7 @@ async fn upsert_device_tx(
     let existing: Option<(Uuid, String, Option<DateTime<Utc>>)> =
         match requested_id {
             Some(id) => sqlx::query_as(
-                "SELECT account_id, public_key, revoked_at FROM devices WHERE id = $1 FOR UPDATE",
+                "SELECT account_id, public_key, COALESCE(revoked_at, retired_at) FROM devices WHERE id = $1 FOR UPDATE",
             )
             .bind(id)
             .fetch_optional(&mut **tx)
@@ -439,10 +467,11 @@ async fn upsert_device_tx(
         }
         requested_id.expect("existing row requires a requested ID")
     } else {
-        // Include revoked identities: a fresh ID must not bypass revocation.
-        // Bound legacy ambiguity detection; never silently merge existing roots.
+        // Include revoked identities even when retired: a fresh ID must not
+        // bypass security revocation. Explicit non-revoked retirements alone
+        // leave resolution, never their roots. Bound legacy ambiguity detection.
         let matches: Vec<(Uuid, Option<DateTime<Utc>>)> = sqlx::query_as(
-            "SELECT id, revoked_at FROM devices WHERE account_id = $1 AND public_key = $2 ORDER BY id LIMIT 2 FOR UPDATE",
+            "SELECT id, revoked_at FROM devices WHERE account_id = $1 AND public_key = $2 AND (retired_at IS NULL OR revoked_at IS NOT NULL) ORDER BY id LIMIT 2 FOR UPDATE",
         ).bind(account_id).bind(public_key).fetch_all(&mut **tx).await?;
         match matches.as_slice() {
             [] => {
@@ -527,7 +556,7 @@ pub async fn me(State(state): State<AppState>, auth: Auth) -> ApiResult<impl Int
     .await?;
     let (_, used) = state.store.count_storage(auth.account_id).await?;
     let devices: Vec<DeviceListRow> = sqlx::query_as(
-        "SELECT id, 'Device'::text, platform, last_seen_at, revoked_at FROM devices WHERE account_id = $1 ORDER BY created_at",
+        "SELECT id, 'Device'::text, platform, last_seen_at, revoked_at, retired_at, retired_to, repair_revision FROM devices WHERE account_id = $1 ORDER BY created_at",
     )
     .bind(auth.account_id)
     .fetch_all(&state.pool)
@@ -543,6 +572,7 @@ pub async fn me(State(state): State<AppState>, auth: Auth) -> ApiResult<impl Int
         "devices": devices.iter().map(|d| json!({
             "id": d.0, "name": d.1, "platform": d.2,
             "last_seen_at": d.3, "revoked_at": d.4,
+            "retired_at": d.5, "retired_to": d.6, "repair_revision": d.7,
             "current": Some(d.0) == auth.device_id
         })).collect::<Vec<_>>(),
     })))
@@ -553,7 +583,7 @@ pub async fn list_devices(
     auth: Auth,
 ) -> ApiResult<impl IntoResponse> {
     let devices: Vec<DeviceListFullRow> = sqlx::query_as(
-        "SELECT id, 'Device'::text, platform, created_at, last_seen_at, revoked_at
+        "SELECT id, 'Device'::text, platform, created_at, last_seen_at, revoked_at, retired_at, retired_to, repair_revision
              FROM devices WHERE account_id = $1 ORDER BY created_at",
     )
     .bind(auth.account_id)
@@ -562,7 +592,8 @@ pub async fn list_devices(
     Ok(Json(json!({
         "devices": devices.iter().map(|d| json!({
             "id": d.0, "name": d.1, "platform": d.2, "created_at": d.3,
-            "last_seen_at": d.4, "revoked_at": d.5, "current": Some(d.0) == auth.device_id
+            "last_seen_at": d.4, "revoked_at": d.5, "current": Some(d.0) == auth.device_id,
+            "retired_at": d.6, "retired_to": d.7, "repair_revision": d.8
         })).collect::<Vec<_>>()
     })))
 }
@@ -573,8 +604,13 @@ pub async fn revoke_device(
     Path(id): Path<Uuid>,
 ) -> ApiResult<impl IntoResponse> {
     let mut tx = state.pool.begin().await?;
+    sqlx::query("SELECT id FROM accounts WHERE id=$1 FOR UPDATE")
+        .bind(auth.account_id)
+        .fetch_one(&mut *tx)
+        .await?;
+    auth.revalidate_on(&mut *tx).await?;
     let updated = sqlx::query(
-        "UPDATE devices SET revoked_at = now() WHERE id = $1 AND account_id = $2 AND revoked_at IS NULL",
+        "UPDATE devices SET revoked_at = now(), repair_revision = repair_revision + 1 WHERE id = $1 AND account_id = $2 AND revoked_at IS NULL",
     )
     .bind(id)
     .bind(auth.account_id)
@@ -584,8 +620,9 @@ pub async fn revoke_device(
     if updated == 0 {
         return Err(ApiError::NotFound);
     }
-    sqlx::query("UPDATE api_tokens SET revoked_at = now() WHERE device_id = $1")
+    sqlx::query("UPDATE api_tokens SET revoked_at = now() WHERE device_id = $1 AND account_id = $2 AND revoked_at IS NULL")
         .bind(id)
+        .bind(auth.account_id)
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;

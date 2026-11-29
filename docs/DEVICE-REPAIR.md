@@ -1,0 +1,133 @@
+# Duplicate-device review and reversible retirement (#234)
+
+This is an explicit account-owner API operation, not an automatic merge, a
+lost-device security action, or an installed-client cleanup wizard. Upgrade all
+backend replicas before use; old binaries do not enforce retirement. Take the
+normal metadata backup first. Never test against production/user data.
+
+## Evidence and limits
+
+Old Flutter clients regenerated **both** the UUID and public key on every login.
+They discarded their private key too. There is no retained installation secret
+or reliable backend signal linking those historical distinct-key rows. Matching
+platforms, names, activity timestamps, sealed labels or contents do **not** prove
+they are the same installation. Names are private ciphertext and must stay so.
+
+The report includes every device for manual review, not just duplicate groups.
+Only byte-for-byte identical, valid stored base64 32-byte public keys are marked
+as duplicate candidates; a candidate still requires the owner's explicit choice
+of canonical identity. A cloned preference record can also share a key. The
+public key is enrollment metadata, not proof of private-key possession. Do not
+retire a separately used installation just because it shares a copied identity.
+
+Distinct-key orphan handling requires explicit manual account-owner review:
+open/decrypt the retained spaces locally, inspect their files/history, and decide
+whether any ordinary guarded client file moves are appropriate. This API refuses
+to retire or merge distinct keys. There is no automatic orphan deletion, key
+replacement, SQL reassignment or heuristic bypass. Broader owner-confirmed
+orphan archiving/UI needs a separate design decision; this slice cannot make the
+original distinct-key rows confidently duplicate.
+
+## Read-only report
+
+With an existing account bearer credential, call:
+
+`GET /api/v1/devices/duplicate-report[?after=<device UUID>]`
+
+The response is `{devices: [...], next: <UUID or null>}`. Each page contains at
+most 100 rows ordered by UUID. Follow `next` until null; pages are observations,
+not an atomic account snapshot. Rows include `id`, `platform`, `created_at`,
+`last_seen_at`, `current`, `node_id` (null if no root), `public_key`,
+`valid_public_key`, `same_key_count`, `duplicate_candidate`, `revoked_at`,
+`retired_at`, `retired_to`, and `repair_revision`. Counts include retired/revoked
+same-account rows, never another account. The report writes nothing and returns
+no names, keyfiles, tokens, private keys or file content. Treat its metadata as
+account-private. Do not paste bearer credentials or full reports into logs/issues.
+
+## Retire one duplicate
+
+Choose a **live, unretired, same-key** canonical device. Keep using its explicit
+ID in the client's saved enrollment record; this operation does not edit local
+preferences or redirect the retired ID. Do not reset a corrupt preference record
+or invent a replacement key. Use a credential not bound to the device being
+retired (the canonical device's token or an account-owner device-less token).
+
+`POST /api/v1/devices/<duplicate UUID>/retire`
+
+```json
+{
+  "canonical_device_id": "<canonical UUID>",
+  "expected_revision": 0,
+  "canonical_revision": 0
+}
+```
+
+Use the exact target and canonical `repair_revision` values from a fresh report.
+Success returns `{device_id, retired_to, repair_revision, tokens_restored:false}`.
+The target revision advances by one. The transaction marks the target retired,
+revokes its currently live tokens, and records an account-private audit entry.
+Previously revoked tokens keep their original revocation timestamps. No root,
+file, ciphertext name, manifest, revision, chunk reference, namespace event or
+ownership mapping is rewritten, reassigned, hidden or deleted. Retained device
+roots stay browseable by the account, now explicitly marked retired/stale in
+`GET /roots`; `/me` and `/devices` also include retirement metadata.
+
+Retired IDs cannot authenticate or enroll. Missing/unknown-ID login ignores
+non-revoked retired matches and can select the unique remaining live canonical.
+Revoked identities remain in resolution even if retired, so retirement cannot
+hide a security revocation. An explicit already-known live ID retains the
+existing enrollment behavior. Older clients may ignore the new marker and still
+show every retained row/root; one-entry-per-install UI filtering is not provided.
+
+## Reverse retirement
+
+Refresh the report, then send the same shape with the latest two revisions to:
+
+`POST /api/v1/devices/<duplicate UUID>/restore`
+
+The selected canonical must still match the recorded `retired_to`, have the same
+key, and be live/unretired. Restoration clears only retirement fields and
+increments the target revision. All old tokens **remain revoked**. An owner can
+sign in again using the explicit restored ID and its unchanged key to obtain a
+new token; missing-ID login becomes ambiguous again when multiple live matches
+exist. Reversal never clears device security revocation or revives an expired
+credential. If either device was security-revoked, this API refuses restoration;
+security revocation is not reversible duplicate cleanup. A canonical can never
+be retired while other devices point to it: restore those dependents first.
+
+## Failure, conflict and verification rules
+
+Unauthenticated/invalid/expired/revoked/retired-bound credentials get 401. Foreign
+or absent target/canonical IDs get 404 (administrator status does not grant
+cross-account repair). Self-canonical, current-device, mismatched/invalid keys,
+stale revisions, revoked identities, retired canonicals, chains, repeated writes
+and wrong retirement states get 409. Unknown body fields are rejected. Both
+retirement and security revocation advance the repair revision. Enrollment,
+repair and revocation serialize under the account row lock; device rows are
+also locked. A failed operation rolls back without partial changes.
+
+After a timeout or lost response, **read the report again**. Do not retry with
+fresh revisions automatically or assume the request failed. Check the exact
+`retired_to`, revision and root marker before deciding whether another explicit
+operation is needed. Unchanged root/node IDs, encrypted names and version history
+are the data-preservation contract; retirement is not disk reclamation or AMK
+rotation. For a genuinely lost/compromised device, use security revocation and
+client key rotation instead, not this cleanup action.
+
+## Disposable verification
+
+Focused router tests in `crates/backend/tests/device_privacy.rs` use the real
+migrations and isolated PostgreSQL schemas (fail closed if PostgreSQL is missing).
+They cover paginated read-only tenant reporting, identical-key retirement and
+reversal, whole-row encrypted namespace/history preservation and local decrypt,
+credential invalidation, stale/concurrent writes, foreign/distinct-key/current/
+self/chain rejection, and security revocation after retirement. A one-connection
+router regression bounds token creation, retirement, restoration and revocation;
+a populated 0008-to-0009 upgrade fixture checks legacy duplicate/root/history/
+revocation preservation, additive defaults and old INSERT/UPDATE compatibility.
+
+Run through the repository's canonical isolated wrapper (not concurrently with
+another check in the same worktree): `bash scripts/dev-check.sh rust`.
+No installed lifecycle or production cleanup acceptance is claimed; #237 tracks
+installed verification. Regression definitions are not evidence of an executed
+check; consult the recorded results for the exact revision.

@@ -1,5 +1,34 @@
 # Project status
 
+## Reversible same-key device retirement (#234 bounded slice)
+
+The backend now provides an authenticated, same-account read-only device/key/root
+report (100-row cursor pages) and guarded retirement/restoration with explicit
+same-public-key canonical identity and both repair revisions. Retired rows remain
+listed and retained roots expose explicit retirement markers; no encrypted root,
+file, history, chunk reference or ownership is changed. Retired devices cannot
+authenticate; their tokens stay revoked after reversal. Security revocation,
+tenant isolation, current-device rejection, stale writes and chain conflicts
+remain enforced. See [review and repair](DEVICE-REPAIR.md).
+
+New disposable PostgreSQL router regressions cover report paging/read-only scope,
+retirement/reversal, encrypted-tree/history preservation, token invalidation,
+concurrency, tenant/conflict rejection and security revocation. The 13 focused
+disposable PostgreSQL device-privacy regressions pass, including
+bounded one-connection token/repair/revocation operations and populated 0008-to-0009
+upgrade preservation/defaults/legacy-writer compatibility. Removing the same-key
+guard produces an erroneous 200 instead of 409; restoring separate-pool
+revalidation makes the one-connection regression time out. Both guards were
+restored before final verification. Workspace formatting/check/Clippy pass;
+full canonical suite results are recorded in the issue/PR handoff.
+
+Legacy Flutter regenerated keys as well as IDs, so its distinct-key orphans
+cannot be confidently linked from platform/name. These require explicit manual
+account-owner review, not heuristic merge/retirement. There is no cleanup UI or
+one-row filtering in older clients, no root reassignment or reclaimed space,
+and no installed acceptance (#237). These are remaining #234 scope/decision gaps,
+not claims that every historical orphan is automatically repairable.
+
 ## Backend device identity prevention (#234 partial)
 
 Registration/login resolve a missing or unknown requested device ID to the unique
@@ -28,7 +57,8 @@ recreation, sign-out/re-login, returned-ID adoption, storage/auth failures,
 invalid state and independent endpoints/accounts. The original login flow failed
 the reuse regression (both ID and public key differed). See
 [install identity boundaries](SECURITY.md#flutter-install-identity-234-partial).
-Legacy duplicate/root repair remains open on #234. Installed restart/update/
+The new bounded repair slice above supersedes the earlier absence of repair;
+distinct-key orphan decisions and client presentation remain open on #234. Installed restart/update/
 sign-out acceptance has not been run and remains #237; no deployment or release
 acceptance is implied.
 

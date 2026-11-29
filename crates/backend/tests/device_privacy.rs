@@ -462,6 +462,754 @@ async fn device_and_root_responses_expose_only_placeholder_and_sealed_label() {
     assert_eq!(stored, ciphertext);
 }
 
+// Insert only in disposable schemas: current enrollment deliberately prevents
+// this legacy state. Explicit known IDs can still authenticate before repair.
+async fn legacy_duplicate(state: &AppState, account: &Account, key: &str) -> (Uuid, String) {
+    let id = Uuid::new_v4();
+    sqlx::query("INSERT INTO devices(id,account_id,name,public_key,platform) VALUES($1,$2,'Device',$3,'linux')")
+        .bind(id).bind(account.id).bind(key).execute(&state.pool).await.unwrap();
+    let (status, body) = identity_login(state, account, Some(id), key).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    (id, body["token"].as_str().unwrap().into())
+}
+
+async fn repair(
+    state: &AppState,
+    token: &str,
+    id: Uuid,
+    canonical: Uuid,
+    revision: i64,
+    canonical_revision: i64,
+    action: &str,
+) -> (StatusCode, Value) {
+    call(
+        state,
+        "POST",
+        &format!("/api/v1/devices/{id}/{action}"),
+        Some(token),
+        json!({
+            "canonical_device_id": canonical, "expected_revision": revision,
+            "canonical_revision": canonical_revision
+        }),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn duplicate_repair_and_token_operations_finish_with_one_pool_connection() {
+    let env = env().await;
+    let alice = register(&env.state, None).await;
+    let (duplicate, duplicate_token) = legacy_duplicate(&env.state, &alice, &alice.key).await;
+    let schema = env._db.schema.clone();
+    // Every router component must share this pool, not the fixture's eight-slot
+    // pool. A second acquisition while a transaction owns the only connection
+    // is then deterministically blocked, without sleeps or scheduler assumptions.
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .acquire_timeout(std::time::Duration::from_secs(30))
+        .after_connect(move |connection, _| {
+            let sql = format!("SET search_path TO \"{schema}\"");
+            Box::pin(async move {
+                sqlx::query(&sql).execute(connection).await?;
+                Ok(())
+            })
+        })
+        .connect_with((*env.state.pool.connect_options()).clone())
+        .await
+        .unwrap();
+    let nntp = Arc::new(NntpPool::new(vec![env._server.client_config()]).unwrap());
+    let state = AppState::new(pool.clone(), nntp, (*env.state.config).clone()).unwrap();
+    let deadline = std::time::Duration::from_secs(5);
+    let (status, minted) = tokio::time::timeout(
+        deadline,
+        call(
+            &state,
+            "POST",
+            "/api/v1/tokens",
+            Some(&alice.token),
+            json!({"label":"single-pool"}),
+        ),
+    )
+    .await
+    .expect("token creation must revalidate on its transaction connection");
+    assert_eq!(status, StatusCode::CREATED, "{minted}");
+    assert_eq!(pool.size(), 1);
+    let (status, retired) = tokio::time::timeout(
+        deadline,
+        repair(
+            &state,
+            &alice.token,
+            duplicate,
+            alice.device,
+            0,
+            0,
+            "retire",
+        ),
+    )
+    .await
+    .expect("retirement must revalidate on its transaction connection");
+    assert_eq!(status, StatusCode::OK, "{retired}");
+    assert_eq!(retired["repair_revision"], 1);
+    assert_eq!(
+        call(
+            &state,
+            "GET",
+            "/api/v1/me",
+            Some(&duplicate_token),
+            Value::Null
+        )
+        .await
+        .0,
+        StatusCode::UNAUTHORIZED
+    );
+    let (status, restored) = tokio::time::timeout(
+        deadline,
+        repair(
+            &state,
+            &alice.token,
+            duplicate,
+            alice.device,
+            1,
+            0,
+            "restore",
+        ),
+    )
+    .await
+    .expect("restoration must revalidate on its transaction connection");
+    assert_eq!(status, StatusCode::OK, "{restored}");
+    assert_eq!(restored["repair_revision"], 2);
+    let (status, revoked) = tokio::time::timeout(
+        deadline,
+        call(
+            &state,
+            "DELETE",
+            &format!("/api/v1/devices/{duplicate}"),
+            Some(&alice.token),
+            Value::Null,
+        ),
+    )
+    .await
+    .expect("device revocation must revalidate on its transaction connection");
+    assert_eq!(status, StatusCode::OK, "{revoked}");
+    let saved: (Option<Uuid>, bool, i64) = sqlx::query_as(
+        "SELECT retired_to, revoked_at IS NOT NULL, repair_revision FROM devices WHERE account_id=$1 AND id=$2",
+    )
+    .bind(alice.id)
+    .bind(duplicate)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(saved, (None, true, 3));
+    assert_eq!(
+        call(
+            &state,
+            "GET",
+            "/api/v1/me",
+            minted["token"].as_str(),
+            Value::Null
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        call(
+            &state,
+            "GET",
+            "/api/v1/me",
+            Some(&duplicate_token),
+            Value::Null
+        )
+        .await
+        .0,
+        StatusCode::UNAUTHORIZED
+    );
+    pool.close().await;
+}
+
+#[tokio::test]
+async fn duplicate_report_is_read_only_tenant_scoped_and_paged() {
+    let env = env().await;
+    let alice = register(&env.state, None).await;
+    let bob = register(&env.state, None).await;
+    // 102 rows force a second page, and an identical key in another account
+    // must not affect the count. Platform is not used as a grouping signal.
+    sqlx::query("INSERT INTO devices(id,account_id,name,public_key,platform) SELECT gen_random_uuid(),$1,'Device',$2,'linux' FROM generate_series(1,101)")
+        .bind(alice.id).bind(&alice.key).execute(&env.state.pool).await.unwrap();
+    sqlx::query("UPDATE devices SET public_key=$2 WHERE id=$1")
+        .bind(bob.device)
+        .bind(&alice.key)
+        .execute(&env.state.pool)
+        .await
+        .unwrap();
+    let before: Vec<Value> = sqlx::query_scalar("SELECT to_jsonb(d) FROM devices d ORDER BY id")
+        .fetch_all(&env.state.pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        call(
+            &env.state,
+            "GET",
+            "/api/v1/devices/duplicate-report",
+            None,
+            Value::Null
+        )
+        .await
+        .0,
+        StatusCode::UNAUTHORIZED
+    );
+    let (_, first) = call(
+        &env.state,
+        "GET",
+        "/api/v1/devices/duplicate-report",
+        Some(&alice.token),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(first["devices"].as_array().unwrap().len(), 100);
+    let (_, second) = call(
+        &env.state,
+        "GET",
+        &format!(
+            "/api/v1/devices/duplicate-report?after={}",
+            first["next"].as_str().unwrap()
+        ),
+        Some(&alice.token),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(second["devices"].as_array().unwrap().len(), 2);
+    assert!(second["next"].is_null());
+    let mut ids = std::collections::HashSet::new();
+    for row in first["devices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .chain(second["devices"].as_array().unwrap())
+    {
+        assert!(ids.insert(row["id"].as_str().unwrap()));
+        assert_ne!(row["id"], json!(bob.device));
+        assert_eq!(row["same_key_count"], 102);
+        assert_eq!(row["duplicate_candidate"], true);
+        assert_eq!(row["public_key"], alice.key);
+    }
+    let (_, report) = call(
+        &env.state,
+        "GET",
+        "/api/v1/devices/duplicate-report",
+        Some(&bob.token),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(report["devices"].as_array().unwrap().len(), 1);
+    assert_eq!(report["devices"][0]["duplicate_candidate"], false);
+    let after: Vec<Value> = sqlx::query_scalar("SELECT to_jsonb(d) FROM devices d ORDER BY id")
+        .fetch_all(&env.state.pool)
+        .await
+        .unwrap();
+    assert_eq!(before, after);
+    let audits: i64 = sqlx::query_scalar("SELECT count(*) FROM audit_log")
+        .fetch_one(&env.state.pool)
+        .await
+        .unwrap();
+    assert_eq!(audits, 0);
+}
+
+#[tokio::test]
+async fn duplicate_retirement_and_reversal_preserve_encrypted_tree_and_never_restore_tokens() {
+    let env = env().await;
+    let alice = register(&env.state, None).await;
+    let (duplicate, token) = legacy_duplicate(&env.state, &alice, &alice.key).await;
+    let master = MasterKey::generate(alice.id, 1);
+    let root = Uuid::new_v4();
+    let child = Uuid::new_v4();
+    let label = STANDARD.encode(
+        master
+            .seal_name(root, "Private retained root")
+            .unwrap()
+            .to_bytes(),
+    );
+    assert_eq!(
+        call(
+            &env.state,
+            "POST",
+            "/api/v1/roots",
+            Some(&token),
+            json!({"kind":"device","node_id":root,"name_enc":label})
+        )
+        .await
+        .0,
+        StatusCode::CREATED
+    );
+    assert_eq!(call(&env.state,"POST","/api/v1/files",Some(&token),json!({"id":child,"parent_id":root,"name_enc":STANDARD.encode(master.seal_name(child,"Private child").unwrap().to_bytes()),"is_dir":false})).await.0,StatusCode::CREATED);
+    let rev = Uuid::new_v4();
+    let manifest = nntdrive_storage::FileManifest::new(child, rev, 0, String::new());
+    let sealed = master
+        .seal_manifest(child, rev, &manifest.to_bytes())
+        .unwrap()
+        .to_bytes();
+    assert_eq!(call(&env.state,"POST",&format!("/api/v1/files/{child}/versions"),Some(&token),json!({"revision_id":rev,"size":0,"sealed_manifest":STANDARD.encode(&sealed),"chunk_ids":[]})).await.0,StatusCode::CREATED);
+    let before = account_namespace(&env.state, alice.id).await;
+    let (status, response) = repair(
+        &env.state,
+        &alice.token,
+        duplicate,
+        alice.device,
+        0,
+        0,
+        "retire",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{response}");
+    assert_eq!(response["repair_revision"], 1);
+    assert_eq!(before, account_namespace(&env.state, alice.id).await);
+    assert_eq!(
+        call(&env.state, "GET", "/api/v1/me", Some(&token), Value::Null)
+            .await
+            .0,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        identity_login(&env.state, &alice, Some(duplicate), &alice.key)
+            .await
+            .0,
+        StatusCode::UNAUTHORIZED
+    );
+    let (status, login) = identity_login(&env.state, &alice, None, &alice.key).await;
+    assert_eq!(status, StatusCode::OK, "{login}");
+    assert_eq!(login["device_id"], json!(alice.device));
+    for path in ["/api/v1/me", "/api/v1/devices"] {
+        let (_, devices) = call(&env.state, "GET", path, Some(&alice.token), Value::Null).await;
+        let row = devices["devices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["id"] == json!(duplicate))
+            .unwrap();
+        assert_eq!(row["retired_to"], json!(alice.device));
+        assert!(!row["retired_at"].is_null());
+    }
+    let (_, roots) = call(
+        &env.state,
+        "GET",
+        "/api/v1/roots",
+        Some(&alice.token),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(roots["roots"][0]["device_retired"], true);
+    assert_eq!(roots["roots"][0]["node_id"], json!(root));
+    assert_eq!(roots["roots"][0]["name_enc"], label);
+    assert_eq!(
+        repair(
+            &env.state,
+            &alice.token,
+            duplicate,
+            alice.device,
+            0,
+            0,
+            "restore"
+        )
+        .await
+        .0,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        repair(
+            &env.state,
+            &alice.token,
+            duplicate,
+            alice.device,
+            1,
+            0,
+            "restore"
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    assert_eq!(before, account_namespace(&env.state, alice.id).await);
+    assert_eq!(
+        call(&env.state, "GET", "/api/v1/me", Some(&token), Value::Null)
+            .await
+            .0,
+        StatusCode::UNAUTHORIZED
+    );
+    let (status, restored_login) =
+        identity_login(&env.state, &alice, Some(duplicate), &alice.key).await;
+    assert_eq!(status, StatusCode::OK, "{restored_login}");
+    let restored_token = restored_login["token"].as_str().unwrap();
+    let fresh_node = Uuid::new_v4();
+    let (status, reused_root) = call(&env.state,"POST","/api/v1/roots",Some(restored_token),json!({"kind":"device","node_id":fresh_node,"name_enc":STANDARD.encode(master.seal_name(fresh_node,"Not a replacement").unwrap().to_bytes())})).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(reused_root["node_id"], json!(root));
+    assert_eq!(before, account_namespace(&env.state, alice.id).await);
+    assert_eq!(
+        identity_login(&env.state, &alice, None, &alice.key).await.0,
+        StatusCode::CONFLICT
+    );
+    let stored: Vec<u8> =
+        sqlx::query_scalar("SELECT manifest FROM file_versions WHERE account_id=$1 AND file_id=$2")
+            .bind(alice.id)
+            .bind(child)
+            .fetch_one(&env.state.pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        master
+            .open_manifest(child, rev, &Envelope::from_bytes(&stored).unwrap())
+            .unwrap(),
+        manifest.to_bytes()
+    );
+    let actions: Vec<String> =
+        sqlx::query_scalar("SELECT action FROM audit_log WHERE account_id=$1 ORDER BY id")
+            .bind(alice.id)
+            .fetch_all(&env.state.pool)
+            .await
+            .unwrap();
+    assert_eq!(actions, ["device_retire", "device_restore"]);
+}
+
+#[tokio::test]
+async fn duplicate_repair_rejects_foreign_distinct_keys_self_current_and_stale_changes() {
+    let env = env().await;
+    let alice = register(&env.state, None).await;
+    let bob = register(&env.state, None).await;
+    let (duplicate, token) = legacy_duplicate(&env.state, &alice, &alice.key).await;
+    let other_key = STANDARD.encode(DeviceKeypair::generate().public().0);
+    let (distinct, _) = legacy_duplicate(&env.state, &alice, &other_key).await;
+    for (caller, target, canonical, revision, canonical_revision, expected) in [
+        (
+            &alice.token,
+            duplicate,
+            bob.device,
+            0,
+            0,
+            StatusCode::NOT_FOUND,
+        ),
+        (
+            &bob.token,
+            duplicate,
+            bob.device,
+            0,
+            0,
+            StatusCode::NOT_FOUND,
+        ),
+        (
+            &alice.token,
+            duplicate,
+            distinct,
+            0,
+            0,
+            StatusCode::CONFLICT,
+        ),
+        (
+            &alice.token,
+            duplicate,
+            duplicate,
+            0,
+            0,
+            StatusCode::CONFLICT,
+        ),
+        (&token, duplicate, alice.device, 0, 0, StatusCode::CONFLICT),
+        (
+            &alice.token,
+            duplicate,
+            alice.device,
+            1,
+            0,
+            StatusCode::CONFLICT,
+        ),
+        (
+            &alice.token,
+            duplicate,
+            alice.device,
+            0,
+            1,
+            StatusCode::CONFLICT,
+        ),
+    ] {
+        assert_eq!(
+            repair(
+                &env.state,
+                caller,
+                target,
+                canonical,
+                revision,
+                canonical_revision,
+                "retire"
+            )
+            .await
+            .0,
+            expected
+        );
+    }
+    let request = || {
+        repair(
+            &env.state,
+            &alice.token,
+            duplicate,
+            alice.device,
+            0,
+            0,
+            "retire",
+        )
+    };
+    let (a, b) = tokio::time::timeout(std::time::Duration::from_secs(20), async {
+        tokio::join!(request(), request())
+    })
+    .await
+    .unwrap();
+    let mut statuses = [a.0.as_u16(), b.0.as_u16()];
+    statuses.sort();
+    assert_eq!(statuses, [200, 409]);
+    // No chains: an existing canonical cannot itself be retired.
+    let (third, _) = legacy_duplicate(&env.state, &alice, &alice.key).await;
+    assert_eq!(
+        repair(&env.state, &token, alice.device, third, 0, 0, "retire")
+            .await
+            .0,
+        StatusCode::UNAUTHORIZED
+    );
+    // Use a device-less owner credential to avoid the current-device guard.
+    let (_, owner) = call(
+        &env.state,
+        "POST",
+        "/api/v1/auth/login",
+        None,
+        json!({"email":alice.email,"verifier":"ab".repeat(32)}),
+    )
+    .await;
+    assert_eq!(
+        repair(
+            &env.state,
+            owner["token"].as_str().unwrap(),
+            alice.device,
+            third,
+            0,
+            0,
+            "retire"
+        )
+        .await
+        .0,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        repair(&env.state, &alice.token, third, duplicate, 0, 1, "retire")
+            .await
+            .0,
+        StatusCode::CONFLICT
+    );
+}
+
+#[tokio::test]
+async fn duplicate_retirement_serializes_additional_tokens_and_preserves_prior_revocations() {
+    let env = env().await;
+    let alice = register(&env.state, None).await;
+    let (duplicate, token) = legacy_duplicate(&env.state, &alice, &alice.key).await;
+    let (_, prior) = call(
+        &env.state,
+        "POST",
+        "/api/v1/tokens",
+        Some(&token),
+        json!({"label":"prior"}),
+    )
+    .await;
+    let prior_token = prior["token"].as_str().unwrap();
+    assert_eq!(
+        call(
+            &env.state,
+            "POST",
+            "/api/v1/auth/logout",
+            Some(prior_token),
+            Value::Null
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    let prior_revocation: chrono::DateTime<chrono::Utc> =
+        sqlx::query_scalar("SELECT revoked_at FROM api_tokens WHERE id=$1")
+            .bind(prior["id"].as_str().unwrap().parse::<Uuid>().unwrap())
+            .fetch_one(&env.state.pool)
+            .await
+            .unwrap();
+    // The account gate must order mint versus retirement. Either the additional
+    // token lands first and is revoked, or its recheck refuses issuance.
+    let (mint, retirement) = tokio::time::timeout(std::time::Duration::from_secs(20), async {
+        tokio::join!(
+            call(
+                &env.state,
+                "POST",
+                "/api/v1/tokens",
+                Some(&token),
+                json!({"label":"racing"})
+            ),
+            repair(
+                &env.state,
+                &alice.token,
+                duplicate,
+                alice.device,
+                0,
+                0,
+                "retire"
+            )
+        )
+    })
+    .await
+    .unwrap();
+    assert_eq!(retirement.0, StatusCode::OK, "{}", retirement.1);
+    assert!(
+        [StatusCode::CREATED, StatusCode::UNAUTHORIZED].contains(&mint.0),
+        "{mint:?}"
+    );
+    assert_eq!(
+        call(
+            &env.state,
+            "POST",
+            "/api/v1/tokens",
+            Some(&token),
+            json!({"label":"retired"})
+        )
+        .await
+        .0,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        repair(
+            &env.state,
+            &alice.token,
+            duplicate,
+            alice.device,
+            1,
+            0,
+            "restore"
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    for old in [
+        Some(prior_token),
+        Some(token.as_str()),
+        mint.1["token"].as_str(),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        assert_eq!(
+            call(&env.state, "GET", "/api/v1/me", Some(old), Value::Null)
+                .await
+                .0,
+            StatusCode::UNAUTHORIZED
+        );
+    }
+    let after: chrono::DateTime<chrono::Utc> =
+        sqlx::query_scalar("SELECT revoked_at FROM api_tokens WHERE id=$1")
+            .bind(prior["id"].as_str().unwrap().parse::<Uuid>().unwrap())
+            .fetch_one(&env.state.pool)
+            .await
+            .unwrap();
+    assert_eq!(prior_revocation, after);
+    let live: i64 = sqlx::query_scalar("SELECT count(*) FROM api_tokens WHERE account_id=$1 AND device_id=$2 AND revoked_at IS NULL")
+        .bind(alice.id).bind(duplicate).fetch_one(&env.state.pool).await.unwrap();
+    assert_eq!(live, 0);
+}
+
+#[tokio::test]
+async fn duplicate_reversal_never_clears_security_revocation() {
+    let env = env().await;
+    let alice = register(&env.state, None).await;
+    let (duplicate, _) = legacy_duplicate(&env.state, &alice, &alice.key).await;
+    assert_eq!(
+        repair(
+            &env.state,
+            &alice.token,
+            duplicate,
+            alice.device,
+            0,
+            0,
+            "retire"
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        call(
+            &env.state,
+            "DELETE",
+            &format!("/api/v1/devices/{duplicate}"),
+            Some(&alice.token),
+            Value::Null
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        repair(
+            &env.state,
+            &alice.token,
+            duplicate,
+            alice.device,
+            2,
+            0,
+            "restore"
+        )
+        .await
+        .0,
+        StatusCode::CONFLICT
+    );
+    // A revoked retired row remains in missing-ID resolution: retirement cannot
+    // hide it to bypass the older same-key revocation conflict.
+    assert_eq!(
+        identity_login(&env.state, &alice, None, &alice.key).await.0,
+        StatusCode::CONFLICT
+    );
+    let (third, _) = legacy_duplicate(&env.state, &alice, &alice.key).await;
+    assert_eq!(
+        repair(&env.state, &alice.token, duplicate, third, 2, 0, "retire")
+            .await
+            .0,
+        StatusCode::CONFLICT
+    );
+    let (_, owner) = call(
+        &env.state,
+        "POST",
+        "/api/v1/auth/login",
+        None,
+        json!({"email":alice.email,"verifier":"ab".repeat(32)}),
+    )
+    .await;
+    let owner_token = owner["token"].as_str().unwrap();
+    assert_eq!(
+        call(
+            &env.state,
+            "DELETE",
+            &format!("/api/v1/devices/{}", alice.device),
+            Some(owner_token),
+            Value::Null
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        repair(&env.state, owner_token, third, alice.device, 0, 1, "retire")
+            .await
+            .0,
+        StatusCode::CONFLICT
+    );
+    let revoked: bool =
+        sqlx::query_scalar("SELECT revoked_at IS NOT NULL FROM devices WHERE id=$1")
+            .bind(duplicate)
+            .fetch_one(&env.state.pool)
+            .await
+            .unwrap();
+    assert!(revoked);
+}
+
 // Include whole rows (and raw BYTEA via PostgreSQL JSON) so preservation checks
 // cover ciphertext, current content revision, ancestry and immutable history.
 async fn account_namespace(state: &AppState, account: Uuid) -> Value {
@@ -775,6 +1523,193 @@ async fn guarded_device_root_rename_preserves_tree_history_and_tenant_boundaries
         after,
         "all rejected mutations must leave namespace, history and events untouched"
     );
+}
+
+// Works on both schema versions: subtracting absent JSON keys is a no-op.
+async fn retirement_upgrade_snapshot(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>) -> Value {
+    sqlx::query_scalar("SELECT jsonb_build_object(
+        'accounts', (SELECT coalesce(jsonb_agg(to_jsonb(a) ORDER BY id), '[]') FROM accounts a),
+        'devices', (SELECT coalesce(jsonb_agg(to_jsonb(d) - 'retired_at' - 'retired_to' - 'repair_revision' ORDER BY id), '[]') FROM devices d),
+        'tokens', (SELECT coalesce(jsonb_agg(to_jsonb(t) ORDER BY id), '[]') FROM api_tokens t),
+        'files', (SELECT coalesce(jsonb_agg(to_jsonb(f) ORDER BY id), '[]') FROM files f),
+        'versions', (SELECT coalesce(jsonb_agg(to_jsonb(v) ORDER BY id), '[]') FROM file_versions v),
+        'roots', (SELECT coalesce(jsonb_agg(to_jsonb(r) ORDER BY id), '[]') FROM account_roots r),
+        'references', (SELECT coalesce(jsonb_agg(to_jsonb(c) ORDER BY version_id,chunk_id), '[]') FROM version_chunks c))")
+        .fetch_one(&mut **tx).await.unwrap()
+}
+
+#[tokio::test]
+async fn retirement_migration_upgrades_populated_0008_without_rewriting_legacy_data() {
+    let db = TestDb::create()
+        .await
+        .expect("device retirement upgrade requires isolated PostgreSQL");
+    // Create and roll back a populated old schema rather than testing only a
+    // fresh database that already received every migration through TestDb.
+    let mut tx = db.store.pool().begin().await.unwrap();
+    let schema = format!("retirement_upgrade_{}", Uuid::new_v4().simple());
+    sqlx::query(&format!("CREATE SCHEMA {schema}"))
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query(&format!("SET LOCAL search_path TO {schema}"))
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    for migration in [
+        include_str!("../../../migrations/0001_init.sql"),
+        include_str!("../../../migrations/0002_account_keys.sql"),
+        include_str!("../../../migrations/0003_provider_management.sql"),
+        include_str!("../../../migrations/0004_maintenance_results.sql"),
+        include_str!("../../../migrations/0005_chunk_references.sql"),
+        include_str!("../../../migrations/0006_account_roots.sql"),
+        include_str!("../../../migrations/0007_trash.sql"),
+        include_str!("../../../migrations/0008_private_device_names.sql"),
+    ] {
+        sqlx::raw_sql(migration).execute(&mut *tx).await.unwrap();
+    }
+    let alice = Uuid::new_v4();
+    let bob = Uuid::new_v4();
+    for account in [alice, bob] {
+        sqlx::query(
+            "INSERT INTO accounts(id,email,password_hash) VALUES($1,$2,'fixture-verifier')",
+        )
+        .bind(account)
+        .bind(format!("{account}@example.test"))
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    }
+    let canonical = Uuid::new_v4();
+    let duplicate = Uuid::new_v4();
+    let revoked = Uuid::new_v4();
+    let foreign = Uuid::new_v4();
+    let key = STANDARD.encode(DeviceKeypair::generate().public().0);
+    for (account, device, is_revoked) in [
+        (alice, canonical, false),
+        (alice, duplicate, false),
+        (alice, revoked, true),
+        (bob, foreign, false),
+    ] {
+        sqlx::query("INSERT INTO devices(id,account_id,name,public_key,platform,last_seen_at,revoked_at) VALUES($1,$2,'Legacy input',$3,'linux',now()-interval '7 days',CASE WHEN $4 THEN now()-interval '1 day' ELSE NULL END)")
+            .bind(device).bind(account).bind(&key).bind(is_revoked)
+            .execute(&mut *tx).await.unwrap();
+        // Include live and revoked credentials, preserving their original times.
+        for token_revoked in [false, true] {
+            let id = Uuid::new_v4();
+            sqlx::query("INSERT INTO api_tokens(id,account_id,device_id,token_hash,expires_at,revoked_at) VALUES($1,$2,$3,$4,now()+interval '20 days',CASE WHEN $5 THEN now()-interval '2 days' ELSE NULL END)")
+                .bind(id).bind(account).bind(device).bind(id.as_bytes().repeat(2))
+                .bind(token_revoked || is_revoked).execute(&mut *tx).await.unwrap();
+        }
+        let master = MasterKey::generate(account, 1);
+        let root = Uuid::new_v4();
+        let child = Uuid::new_v4();
+        sqlx::query("INSERT INTO files(id,account_id,name_enc,is_dir) VALUES($1,$2,$3,true)")
+            .bind(root)
+            .bind(account)
+            .bind(
+                master
+                    .seal_name(root, "Retained private root")
+                    .unwrap()
+                    .to_bytes(),
+            )
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO account_roots(id,account_id,kind,device_id,node_id) VALUES($1,$2,'device',$3,$4)")
+            .bind(Uuid::new_v4()).bind(account).bind(device).bind(root)
+            .execute(&mut *tx).await.unwrap();
+        sqlx::query(
+            "INSERT INTO files(id,account_id,parent_id,name_enc,is_dir) VALUES($1,$2,$3,$4,false)",
+        )
+        .bind(child)
+        .bind(account)
+        .bind(root)
+        .bind(
+            master
+                .seal_name(child, "Retained private file")
+                .unwrap()
+                .to_bytes(),
+        )
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+        let mut parent: Option<Uuid> = None;
+        for _ in 0..2 {
+            let revision = Uuid::new_v4();
+            let manifest = nntdrive_storage::FileManifest::new(child, revision, 0, String::new());
+            let sealed = master
+                .seal_manifest(child, revision, &manifest.to_bytes())
+                .unwrap()
+                .to_bytes();
+            sqlx::query("INSERT INTO file_versions(id,account_id,file_id,revision_id,parent_revision,device_id,size,manifest) VALUES($1,$2,$3,$4,$5,$6,0,$7)")
+                .bind(Uuid::new_v4()).bind(account).bind(child).bind(revision)
+                .bind(parent).bind(device).bind(sealed).execute(&mut *tx).await.unwrap();
+            parent = Some(revision);
+        }
+        sqlx::query("UPDATE files SET current_version=$2 WHERE id=$1")
+            .bind(child)
+            .bind(parent)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+    }
+    let before = retirement_upgrade_snapshot(&mut tx).await;
+    assert_eq!(before["devices"].as_array().unwrap().len(), 4);
+    assert_eq!(before["roots"].as_array().unwrap().len(), 4);
+    assert_eq!(before["versions"].as_array().unwrap().len(), 8);
+    sqlx::raw_sql(include_str!(
+        "../../../migrations/0009_device_retirement.sql"
+    ))
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    assert_eq!(before, retirement_upgrade_snapshot(&mut tx).await,
+        "upgrade must preserve all legacy identities, duplicate roots, ciphertext, history, ancestry and revocations");
+    let defaults: Vec<(Option<chrono::DateTime<chrono::Utc>>, Option<Uuid>, i64)> =
+        sqlx::query_as("SELECT retired_at,retired_to,repair_revision FROM devices ORDER BY id")
+            .fetch_all(&mut *tx)
+            .await
+            .unwrap();
+    assert_eq!(defaults, vec![(None, None, 0); 4]);
+    let duplicate_count: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM devices WHERE account_id=$1 AND public_key=$2")
+            .bind(alice)
+            .bind(&key)
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap();
+    assert_eq!(
+        duplicate_count, 3,
+        "migration must not silently deduplicate"
+    );
+    // Old INSERTs do not know the additive fields; duplicate keys remain legal.
+    let fresh = Uuid::new_v4();
+    let inserted: (String, Option<chrono::DateTime<chrono::Utc>>, Option<Uuid>, i64) = sqlx::query_as(
+        "INSERT INTO devices(id,account_id,name,public_key,platform) VALUES($1,$2,'Old private hostname',$3,'windows') RETURNING name,retired_at,retired_to,repair_revision")
+        .bind(fresh).bind(alice).bind(&key).fetch_one(&mut *tx).await.unwrap();
+    assert_eq!(inserted, ("Device".into(), None, None, 0));
+    // An old UPDATE must neither overwrite an explicit retirement nor clear a
+    // security revocation. Name normalization remains enforced after upgrade.
+    sqlx::query("UPDATE devices SET retired_to=$2,retired_at=now(),repair_revision=1 WHERE id=$1")
+        .bind(duplicate)
+        .bind(canonical)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let preserved: Vec<Value> = sqlx::query_scalar("SELECT to_jsonb(d) - 'name' - 'platform' - 'last_seen_at' FROM devices d WHERE id=ANY($1) ORDER BY id")
+        .bind(vec![duplicate,revoked]).fetch_all(&mut *tx).await.unwrap();
+    sqlx::query("UPDATE devices SET name='Old private rename',platform='android',last_seen_at=now() WHERE account_id=$1 AND id=ANY($2)")
+        .bind(alice).bind(vec![duplicate,revoked]).execute(&mut *tx).await.unwrap();
+    let after_legacy_update: Vec<Value> = sqlx::query_scalar("SELECT to_jsonb(d) - 'name' - 'platform' - 'last_seen_at' FROM devices d WHERE id=ANY($1) ORDER BY id")
+        .bind(vec![duplicate,revoked]).fetch_all(&mut *tx).await.unwrap();
+    assert_eq!(preserved, after_legacy_update);
+    let names: Vec<String> = sqlx::query_scalar("SELECT name FROM devices WHERE id=ANY($1)")
+        .bind(vec![duplicate, revoked])
+        .fetch_all(&mut *tx)
+        .await
+        .unwrap();
+    assert_eq!(names, ["Device", "Device"]);
+    tx.rollback().await.unwrap();
 }
 
 #[tokio::test]
