@@ -25,6 +25,8 @@ typedef _Str1Dart = Pointer<Utf8> Function(Pointer<Utf8>);
 typedef _Str2Native = Pointer<Utf8> Function(Pointer<Utf8>, Pointer<Utf8>);
 typedef _Str2Dart = Pointer<Utf8> Function(Pointer<Utf8>, Pointer<Utf8>);
 typedef _Handle1Native = Pointer<Utf8> Function(Uint64);
+typedef _NoArgNative = Pointer<Utf8> Function();
+typedef _NoArgDart = Pointer<Utf8> Function();
 typedef _Handle1Dart = Pointer<Utf8> Function(int);
 typedef _Handle2Native = Pointer<Utf8> Function(
     Uint64, Pointer<Utf8>, Pointer<Utf8>);
@@ -355,6 +357,13 @@ class NativeBridge {
     } finally {
       malloc.free(input);
     }
+  }
+
+  /// Public-only enrollment identifier; never exports private device material.
+  String enrollmentPublicKey() {
+    final f = _lib.lookupFunction<_NoArgNative, _NoArgDart>(
+        'nntdrive_device_enrollment_public_key');
+    return _decode(f())['public_key'] as String;
   }
 
   Map<String, dynamic> deviceIdentity() {

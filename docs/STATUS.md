@@ -13,10 +13,24 @@ migration, duplicate repair, file deletion or plaintext label is introduced.
 Disposable PostgreSQL HTTP-router regressions cover missing/unknown/known IDs,
 existing sealed-root retention, concurrent new-key enrollment, token rejection,
 revocation, ambiguous legacy rows and tenant isolation. Both new tests failed
-against the original behavior. This is only backend prevention: Flutter still
-regenerates its ID and public key on authentication, and persistent install
-identity plus documented reversible duplicate/root repair remain open on #234.
-Installed restart/update/sign-out acceptance has not been run.
+against the original behavior. Flutter now also persists the device ID/public
+key as one versioned preference record per exact endpoint/account, using the
+app's existing preferences instance. Both registration and login save before
+enrollment and adopt the server's valid returned ID before session admission.
+Sign-out retains the record. Invalid state, unsupported versions and write
+failure stop authentication rather than create replacement identities. A
+public-only native generator exports no device private key; Flutter still
+unlocks the password-wrapped account keyfile, not an X25519 device wrap.
+
+Client regressions exercise real native generation/Argon2 with production
+LoginPage/API JSON transport, registration-to-login reuse, preference/page
+recreation, sign-out/re-login, returned-ID adoption, storage/auth failures,
+invalid state and independent endpoints/accounts. The original login flow failed
+the reuse regression (both ID and public key differed). See
+[install identity boundaries](SECURITY.md#flutter-install-identity-234-partial).
+Legacy duplicate/root repair remains open on #234. Installed restart/update/
+sign-out acceptance has not been run and remains #237; no deployment or release
+acceptance is implied.
 
 ## Listing-scoped read-only selection (#219 bounded slice)
 

@@ -3,10 +3,13 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:nntdrive/main.dart';
 import 'package:nntdrive/native.dart';
 import 'package:nntdrive/api.dart';
 import 'package:nntdrive/device_onboarding.dart';
+import 'package:nntdrive/install_identity.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class SessionApi extends ApiClient {
@@ -45,12 +48,36 @@ void main() {
       'updateAutoCheck': false,
     });
     final prefs = await SharedPreferences.getInstance();
+    final identity = await InstallIdentityStore(prefs).load(
+        'http://127.0.0.1:1', account['account_id'] as String);
+    final identityKey = InstallIdentityStore.key(
+        'http://127.0.0.1:1', account['account_id'] as String);
+    final savedIdentity = prefs.getString(identityKey);
     final setupHandle = NativeBridge.instance.unlock(jsonEncode(account['keyfile']),
         'session test password')['handle'] as int;
     final api = SessionApi(account['account_id'] as String,
         NativeBridge.instance.sealName(setupHandle, SessionApi.node, 'Device'));
     NativeBridge.instance.lock(setupHandle);
-    await tester.pumpWidget(NntDriveApp(prefs: prefs, apiFactory: (_, __) => api));
+    final loginDevices = <Map<String, dynamic>>[];
+    final transport = MockClient((request) async {
+      if (request.url.path.endsWith('/setup/status')) {
+        return http.Response('{"registration_allowed":true}', 200);
+      }
+      if (request.url.path.endsWith('/auth/lookup')) {
+        return http.Response(jsonEncode({'account_id': account['account_id']}), 200);
+      }
+      expect(request.url.path, '/api/v1/auth/login');
+      final body = jsonDecode(request.body) as Map<String, dynamic>;
+      loginDevices.add(Map<String, dynamic>.from(body['device'] as Map));
+      expect(body.keys.toSet(), {'email', 'verifier', 'device'});
+      expect(request.body, isNot(contains('session test password')));
+      return http.Response(jsonEncode({'token': 'fixture-token',
+        'device_id': identity.id, 'keyfile': account['keyfile']}), 200);
+    });
+    addTearDown(transport.close);
+    await tester.pumpWidget(NntDriveApp(prefs: prefs,
+        apiFactory: (server, token) => token.isEmpty
+            ? ApiClient(baseUrl: server, authTransport: transport) : api));
     await tester.pumpAndSettle();
     expect(find.byType(UnlockPage), findsOneWidget);
     expect(find.byType(FilesPage), findsNothing);
@@ -106,6 +133,12 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(FilesPage), findsNothing);
     expect(prefs.getString('token'), isNull);
+    expect(prefs.getString(identityKey), savedIdentity);
+    final login = tester.widget<LoginPage>(find.byType(LoginPage));
+    expect(identical(login.prefs, prefs), true);
+    final reloadedIdentity = await InstallIdentityStore(login.prefs).load(
+        'http://127.0.0.1:1', account['account_id'] as String);
+    expect(reloadedIdentity.payload, identity.payload);
     await controller.syncAll();
     expect(controller.syncing, isFalse);
     expect(
@@ -114,6 +147,24 @@ void main() {
         throwsA(isA<NativeException>()));
     await tester.pump(const Duration(minutes: 6));
     expect(tester.takeException(), isNull);
+    // Sign in again through the actual LoginPage/API JSON payload path.
+    await tester.enterText(find.byType(TextField).at(1), 'test@example.invalid');
+    await tester.enterText(find.byType(TextField).at(2), 'session test password');
+    await tester.tap(find.widgetWithText(FilledButton, 'Unlock'));
+    await tester.runAsync(() async {
+      for (var i = 0; i < 500 && (find.byType(FilesPage).evaluate().isEmpty ||
+          find.byKey(const ValueKey('browser-loading')).evaluate().isNotEmpty ||
+          find.byType(CircularProgressIndicator).evaluate().isNotEmpty); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        await tester.pump();
+      }
+    });
+    await tester.pumpAndSettle();
+    expect(loginDevices.single, identity.payload);
+    expect(find.byType(FilesPage), findsOneWidget);
+    tester.widget<FilesPage>(find.byType(FilesPage)).onSignOut();
+    await tester.pumpAndSettle();
+    expect(prefs.getString(identityKey), savedIdentity);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 }
