@@ -76,6 +76,7 @@ if (\$ownedChildren.Count -ne 1 -or \$ownedChildren[0].HasExited) { throw 'Child
 \$blocked = \$false
 try { [IO.File]::Delete(${literal(executable.path)}) }
 catch [IO.IOException] { \$blocked = \$true }
+catch [UnauthorizedAccessException] { \$blocked = \$true }
 if (!\$blocked) { throw 'Expected a live executable-image lock.' }
 [IO.File]::WriteAllText(${literal(locked.path)}, 'locked while helper body completed')
 ${fail ? "throw 'injected fixture failure'" : ''}
