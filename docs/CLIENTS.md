@@ -47,9 +47,9 @@ failure), navigation, close and disposal clear it; changing the folder filter
 clears selections while retaining mode, so hidden entries are not selected.
 List/Grid, sort and appearance changes preserve the current selection. Retained
 selection callbacks reject old listing/navigation/mode/filter generations even
-when transport reuses a model. No native select-all shortcut is intercepted:
-text-field Ctrl/Cmd+A remains editing. Ctrl-click, Shift ranges, long-press entry,
-selection shortcuts and batch writes remain future work. Existing guarded
+when transport reuses a model. Listing-focused Ctrl/Cmd+A, Escape and Alt+Enter
+are described below; text-field Ctrl/Cmd+A remains editing. Ctrl-click, Shift
+ranges, long-press entry and batch writes remain future work. Existing guarded
 single-item operations outside selection mode are unchanged. Synthetic 10k lazy
 selection tests are not installed frame-time/latency or screen-reader acceptance
 (#222); the parent redesign #219 remains incomplete. This section supersedes
@@ -216,6 +216,9 @@ width-capped dialog scrolls, including its header/search on short windows.
 | Ctrl/Cmd+Shift+F | Focus the explicitly labelled current-folder filter |
 | F5 | Existing folder Refresh |
 | Alt+Up | Existing authenticated-path Up; disabled at browser root |
+| Ctrl/Cmd+A | Select all loaded entries matching the current folder filter |
+| Escape | Dismiss Details first, otherwise clear selection while staying in mode |
+| Alt+Enter | Existing read-only Details for exactly one selected item |
 
 The palette also delegates Global/Devices, Sync, Activity, Trash and
 Settings/account to the current production adapters. Devices retains the existing
@@ -228,8 +231,19 @@ invalidate an open palette; a result from an obsolete view cannot dispatch.
 Successful selection and Escape restore browser focus (filter selection focuses
 its field). A field's own select-all/delete/copy/paste behavior is not replaced.
 
-Item open/rename/delete/move/copy/select-all/clear-selection/context-menu keys remain
-**unfinished without selection**, not disabled promises of implemented actions.
+The three item shortcuts require focus within the folder listing or its controls,
+not the app bar, navigation or folder-filter field. Pointer entry into the listing
+and **Select items** transfer focus there. Ctrl/Cmd+A enters selection mode if
+needed, including offscreen lazy items; it never selects hidden/account entries.
+Escape clears the count without exiting mode; a Details dialog/pane is dismissed
+first without clearing the selection. Alt+Enter never opens/downloads file content.
+The palette shares the selection/Details adapters, lists disabled reasons for an
+empty view or a selection other than exactly one, and returns focus to the listing
+when dispatching them. Old key/action callbacks and palette results reject obsolete
+refresh/navigation/filter/mode generations even when model objects are reused.
+
+Item open/rename/delete/move/copy/context-menu keys remain **unfinished**, not
+disabled promises of implemented actions.
 Alt+Left/Right now follows listing history (below); Alt+Up is parent navigation,
 not visit history. No destructive browser shortcut is registered. Ctrl and Cmd
 variants are exercised in widget tests, not an installed macOS delivery claim.

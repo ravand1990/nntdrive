@@ -183,6 +183,7 @@ only the bounded browser-level subset described below is implemented. Use
 | Delete | Delete | Existing logical-delete confirmation; never permanent purge by shortcut. |
 | Move / Copy | Ctrl+Shift+M / Ctrl+Shift+C | Destination picker; Copy is an explicit operation, not plaintext clipboard export. |
 | Select all / clear | Ctrl+A / Escape | Focused file view only; Escape closes transient UI before clearing selection. |
+| Selection details | Alt+Enter | Exactly one selected original listing item; read-only existing Details, never content open/download. |
 | Search / refresh | Ctrl+F / F5 | Search opens account search; folder filtering stays explicitly labelled. |
 | Focus folder filter | Ctrl+Shift+F | Ready browser only, outside text editing. |
 | Commands / shortcut help | Ctrl+K / Ctrl+/ | Same command registry and disabled reasons as visible controls. |
@@ -238,8 +239,12 @@ disposal and filter changes; generations reject obsolete callbacks. Sort/view
 changes retain it. System Back closes docked Details before exiting mode. This
 deliberately conservative filter/refresh clearing supersedes the proposed
 retain-surviving-IDs rule for this slice. Ordinary opening/actions remain outside
-mode. No batch operations, Ctrl-click/range/long-press selection, selection-key
-registry or mutation shortcuts are delivered. Production native sealed-name
+mode. The read-only keyboard increment adds listing-focused Ctrl/Cmd+A and Escape
+plus Alt+Enter for single-selected Details, sharing the command palette/help and
+existing guarded adapters. Text editing/IME, other focus regions, modal/loading/
+error/closed views, repeats and obsolete generation callbacks are excluded.
+No batch operations, Ctrl-click/range/long-press selection, item-open or mutation
+shortcuts are delivered. Production native sealed-name
 fixtures exercise behavior and synthetic 10k lazy construction, not installed
 performance/accessibility acceptance (#222). All broader #219 stages remain open;
 older progress paragraphs describe their own earlier delivery boundaries.

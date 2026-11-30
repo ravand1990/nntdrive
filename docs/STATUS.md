@@ -1,5 +1,31 @@
 # Project status
 
+## Read-only listing keyboard commands (#219 bounded slice)
+
+With focus in the folder listing or its controls, **Ctrl/Cmd+A** enters selection
+mode and selects all loaded filtered entries, **Escape** dismisses Details before
+clearing selection (remaining in mode), and **Alt+Enter** opens existing read-only
+Details for exactly one original selected model. The palette/help share commands
+and disabled reasons. Editing/IME, app-bar/navigation focus, covered/modal routes,
+loading/error/closed/disposed views, repeats and obsolete refresh/navigation/filter/
+mode callbacks are excluded. Listing focus adds no unnamed Tab stop. No item-open,
+mutation, backend, crypto or persistence change is included.
+
+`bash scripts/dev-check.sh flutter` rebuilt the real release FFI, reported
+**No issues found**, and passed **1094 tests / five skips** with Flutter 3.47.9 /
+Dart 3.13.7. Production FilesPage fixtures cover both modifier variants, filtered
+and lazy offscreen selection, entry into mode, repeated-key rejection, shared
+palette adapters/disabled Details, modal and docked Details dismissal, narrow 200%
+text, editing/composition, focus boundaries and retained stale callbacks including
+reused transport models. Existing focus-order and other suites pass unchanged.
+The original production code failed both Ctrl/Cmd select-all cases. Independently
+disconnecting select-all dispatch, Details dispatch and the retained-action
+generation guard each caused the new production regressions to fail; all probes
+were restored before the passing canonical run. SDK tag-fetch permission/DNS
+warnings remain nonfatal. Installed keyboard/accessibility/performance acceptance
+remains #222; item-open/mutation/context-menu keys and broader #219 stages remain
+unfinished.
+
 ## Identity archival (#234 bounded server/client slices)
 
 Migration 0010 and the bounded duplicate report expose `archived_at` and
