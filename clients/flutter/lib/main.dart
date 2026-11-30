@@ -1449,6 +1449,16 @@ class _FilesPageState extends State<FilesPage> {
     _runItemAction(file, ItemActionKind.rename);
   }
 
+  void _selectionCopy() {
+    if (!_browserCommandsReady || _renaming || _selectedFiles.length != 1) return;
+    final file = _selectedFiles.values.single;
+    if (!identical(_listingFilesById[file.id], file)) return;
+    _dismissDetails();
+    _listingFocus.requestFocus();
+    // Explicit remote duplication, never clipboard export or an immediate write.
+    _runItemAction(file, ItemActionKind.copy);
+  }
+
   // Direct Open/Rename belong to the listing, not toolbar/checkbox controls.
   bool get _admitSelectionOpen => _listingFocus.hasPrimaryFocus;
 
@@ -1464,7 +1474,8 @@ class _FilesPageState extends State<FilesPage> {
 
   static bool _isListingCommand(String id) =>
       id == 'select-all' || id == 'clear-selection' || id == 'selection-details' ||
-      id == 'selection-actions' || id == 'selection-open' || id == 'selection-rename';
+      id == 'selection-actions' || id == 'selection-open' || id == 'selection-rename' ||
+      id == 'selection-copy';
 
   Widget _selectionControls(List<RemoteFile> visible) {
     if (!_selectionMode) {
@@ -1536,6 +1547,9 @@ class _FilesPageState extends State<FilesPage> {
     BrowserCommand('selection-rename', 'Rename selected', binding: 'F2',
         disabledReason: _selectedFiles.length != 1 ? 'Select exactly one item'
             : _renaming ? 'Rename in progress' : null),
+    BrowserCommand('selection-copy', 'Copy selected',
+        disabledReason: _selectedFiles.length != 1 ? 'Select exactly one item'
+            : _renaming ? 'File operation in progress' : null),
     BrowserCommand('selection-actions', 'Item actions', binding: 'Shift+F10',
         disabledReason: _selectedFiles.length != 1 ? 'Select exactly one item' : null),
     const BrowserCommand('refresh', 'Refresh folder', binding: 'F5'),
@@ -1617,6 +1631,7 @@ class _FilesPageState extends State<FilesPage> {
       case 'selection-actions': _selectionActions();
       case 'selection-open': _selectionOpen();
       case 'selection-rename': _selectionRename();
+      case 'selection-copy': _selectionCopy();
       case 'refresh': _refresh();
       case 'filter': _folderFilterFocus.requestFocus();
       case 'search': _openAccountSearch();

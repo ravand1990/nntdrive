@@ -9,6 +9,8 @@ import 'package:nntdrive/browser_file_details.dart';
 import 'package:nntdrive/browser_views.dart';
 import 'package:nntdrive/main.dart';
 import 'package:nntdrive/item_actions.dart';
+import 'package:nntdrive/move_dialog.dart';
+import 'package:nntdrive/file_copy.dart';
 import 'package:nntdrive/native.dart';
 import 'package:nntdrive/session_operations.dart';
 import 'package:nntdrive/update_checks.dart';
@@ -67,6 +69,187 @@ void main() {
     await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
     await tester.pumpAndSettle();
   }
+
+  Future<void> copyPalette(WidgetTester tester, {bool help = false}) async {
+    await chord(tester, help ? LogicalKeyboardKey.slash : LogicalKeyboardKey.keyK);
+    await tester.pumpAndSettle();
+  }
+
+  for (final grid in [false, true]) {
+    for (final folder in [false, true]) {
+      testWidgets('selected Copy palette production ${folder ? 'folder' : 'file'} ${grid ? 'grid' : 'list'}', (tester) async {
+        final (session, api, _) = await mount(tester);
+        if (grid) {
+          await tester.tap(find.text('Grid'));
+          await tester.pumpAndSettle();
+        }
+        await select(tester);
+        await tester.tap(find.text(folder ? 'Entry 00000' : 'Entry 00001'));
+        await tester.pumpAndSettle();
+        final source = api.entries[folder ? 0 : 1];
+        const destination = '00000000-0000-4000-8000-999999999999';
+        api.entries.add(file(destination, dir: true,
+            sealed: NativeBridge.instance.sealName(session.handle, destination, 'Destination')));
+        await copyPalette(tester);
+        final command = tester.widget<BrowserCommandPalette>(find.byType(BrowserCommandPalette))
+            .commands.singleWhere((c) => c.id == 'selection-copy');
+        expect(command.binding, isEmpty, reason: 'Remote copy is not clipboard Copy');
+        expect(command.disabledReason, isNull);
+        await tester.tap(find.byKey(const ValueKey('command-selection-copy')));
+        await tester.pumpAndSettle();
+        final picker = tester.widget<MoveDialog>(find.byType(MoveDialog));
+        expect(picker.source, same(source));
+        expect(picker.copy, isTrue);
+        expect(find.byType(CopyFileDialog), findsNothing);
+        await tester.tap(find.text('Destination'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Copy here'));
+        await tester.pumpAndSettle();
+        expect(tester.widget<CopyFileDialog>(find.byType(CopyFileDialog)).isDir, folder);
+        // Destination acceptance still requires a separate explicit Copy attempt.
+        await tester.tap(find.text('Cancel'));
+        await tester.pumpAndSettle();
+        expect(find.byType(CopyFileDialog), findsNothing);
+        expect(find.textContaining('not confirmed'), findsNothing);
+        expect(tester.takeException(), isNull);
+      });
+    }
+  }
+
+  testWidgets('selected Copy palette availability and clipboard editing remain native', (tester) async {
+    String? clipboard;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') clipboard = (call.arguments as Map)['text'] as String;
+      if (call.method == 'Clipboard.getData') return {'text': clipboard};
+      return null;
+    });
+    addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    await mount(tester);
+    await select(tester);
+    for (final count in [0, 2]) {
+      if (count == 2) {
+        await tester.tap(find.text('Entry 00000'));
+        await tester.tap(find.text('Entry 00001'));
+        await tester.pumpAndSettle();
+      }
+      await copyPalette(tester, help: count == 2);
+      final command = tester.widget<BrowserCommandPalette>(find.byType(BrowserCommandPalette))
+          .commands.singleWhere((c) => c.id == 'selection-copy');
+      expect(command.disabledReason, 'Select exactly one item');
+      expect(tester.widget<ListTile>(find.byKey(const ValueKey('command-selection-copy'))).enabled, isFalse);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+    }
+    await tester.tap(find.text('Entry 00000'));
+    await tester.pumpAndSettle();
+    // No browser activator may consume either platform's native Copy chord.
+    final keys = tester.widgetList<Shortcuts>(find.byType(Shortcuts))
+        .expand((s) => s.shortcuts.entries)
+        .where((e) => e.value is BrowserCommandIntent);
+    expect(keys.where((e) => (e.value as BrowserCommandIntent).id == 'selection-copy'), isEmpty);
+    await tester.tap(find.byType(TextField));
+    await tester.pumpAndSettle();
+    final editable = tester.widget<EditableText>(find.byType(EditableText));
+    editable.controller.value = const TextEditingValue(text: 'Entry',
+        selection: TextSelection(baseOffset: 0, extentOffset: 5));
+    await tester.pumpAndSettle();
+    await chord(tester, LogicalKeyboardKey.keyC);
+    await tester.pumpAndSettle();
+    expect((await tester.runAsync(() => Clipboard.getData(Clipboard.kTextPlain)))?.text, 'Entry');
+    editable.controller.value = const TextEditingValue(text: 'Entry',
+        selection: TextSelection.collapsed(offset: 5), composing: TextRange(start: 0, end: 5));
+    await chord(tester, LogicalKeyboardKey.keyC);
+    await tester.pumpAndSettle();
+    expect(find.byType(MoveDialog), findsNothing);
+    expect(find.byType(BrowserCommandPalette), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('selected Copy rejects retained palette and action after refresh close disposal', (tester) async {
+    final (session, api, _) = await mount(tester);
+    await select(tester);
+    await tester.tap(find.text('Entry 00000'));
+    await tester.pumpAndSettle();
+    final action = tester.widgetList<Actions>(find.byType(Actions))
+        .map((a) => a.actions[BrowserCommandIntent]).whereType<CallbackAction<BrowserCommandIntent>>().single;
+    await copyPalette(tester);
+    final tile = tester.widget<ListTile>(find.byKey(const ValueKey('command-selection-copy')));
+    final gate = Completer<void>();
+    api.gate = gate.future;
+    final refreshing = tester.widget<RefreshIndicator>(find.byType(RefreshIndicator)).onRefresh();
+    await tester.pump();
+    tile.onTap!();
+    const ActionDispatcher().invokeAction(action, const BrowserCommandIntent('selection-copy'));
+    api.fail = true;
+    gate.complete();
+    await refreshing;
+    await tester.pumpAndSettle();
+    expect(find.byType(MoveDialog), findsNothing);
+    api.gate = null;
+    api.fail = false;
+    await tester.tap(find.text('Retry'));
+    await tester.pumpAndSettle();
+    await select(tester);
+    await tester.tap(find.text('Entry 00000'));
+    await tester.pumpAndSettle();
+    const ActionDispatcher().invokeAction(action, const BrowserCommandIntent('selection-copy'));
+    await tester.pumpAndSettle();
+    expect(find.byType(MoveDialog), findsNothing);
+    await copyPalette(tester);
+    final closedTile = tester.widget<ListTile>(find.byKey(const ValueKey('command-selection-copy')));
+    session.search.close();
+    await tester.pumpAndSettle();
+    closedTile.onTap!();
+    await tester.pumpWidget(const MaterialApp(home: SizedBox()));
+    closedTile.onTap!();
+    const ActionDispatcher().invokeAction(action, const BrowserCommandIntent('selection-copy'));
+    await tester.pumpAndSettle();
+    expect(find.byType(MoveDialog), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('selected Copy retained actions reject filter selection modes and covered routes', (tester) async {
+    await mount(tester);
+    await select(tester);
+    await tester.tap(find.text('Entry 00000'));
+    await tester.pumpAndSettle();
+    CallbackAction<BrowserCommandIntent> snapshot() => tester.widgetList<Actions>(find.byType(Actions))
+        .map((a) => a.actions[BrowserCommandIntent]).whereType<CallbackAction<BrowserCommandIntent>>().single;
+    var action = snapshot();
+    await tapLabel(tester, 'Exit selection');
+    await select(tester);
+    await tester.tap(find.text('Entry 00000'));
+    await tester.pumpAndSettle();
+    const ActionDispatcher().invokeAction(action, const BrowserCommandIntent('selection-copy'));
+    await tester.pumpAndSettle();
+    expect(find.byType(MoveDialog), findsNothing);
+    action = snapshot();
+    await tester.enterText(find.byType(TextField), 'Entry');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Entry 00000'));
+    await tester.pumpAndSettle();
+    const ActionDispatcher().invokeAction(action, const BrowserCommandIntent('selection-copy'));
+    await tester.pumpAndSettle();
+    expect(find.byType(MoveDialog), findsNothing);
+    action = snapshot();
+    final navigator = Navigator.of(tester.element(find.byType(FilesPage)));
+    navigator.push(MaterialPageRoute<void>(builder: (_) => const Scaffold(body: Text('Covered'))));
+    await tester.pumpAndSettle();
+    const ActionDispatcher().invokeAction(action, const BrowserCommandIntent('selection-copy'));
+    await tester.pumpAndSettle();
+    expect(find.byType(MoveDialog), findsNothing);
+    navigator.pop();
+    await tester.pumpAndSettle();
+    await copyPalette(tester);
+    await tester.tap(find.byKey(const ValueKey('command-selection-copy')));
+    await tester.pumpAndSettle();
+    const ActionDispatcher().invokeAction(action, const BrowserCommandIntent('selection-copy'));
+    await tester.pumpAndSettle();
+    expect(find.byType(MoveDialog), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
 
   for (final grid in [false, true]) {
     for (final palette in [false, true]) {

@@ -62,6 +62,17 @@ generations, editing/IME, focused controls, modal/covered routes, loading/error,
 closed/disposed views, repeats and a rename already in progress reject admission.
 No automatic retry or compensating write is introduced.
 
+**Copy selected** in Commands (Ctrl/Cmd+K) is an explicit, palette-only
+remote-copy action for exactly one original selected file or folder. Shortcut
+help lists the same command and disabled reason without a direct key binding.
+Choose a destination in the existing picker, then separately confirm **Copy** in
+the existing guarded dialog. Cancel at either step sends no copy write. Existing
+name-collision checks, bounded folder copies and no-blind-retry rules are unchanged.
+This does not export plaintext or populate the OS clipboard; Ctrl/Cmd+C is not
+bound and retains native editing/clipboard behavior, including editable/IME focus.
+Empty/multiple selections, busy file operations, modal/covered routes, loading,
+error, closed/disposed views and obsolete generations cannot admit this command.
+
 Selection and original model references live only in page RAM. Refresh (including
 failure), navigation, close and disposal clear it; changing the folder filter
 clears selections while retaining mode, so hidden entries are not selected.

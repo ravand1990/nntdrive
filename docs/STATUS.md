@@ -1,5 +1,33 @@
 # Project status
 
+## Single-selected palette Copy command (#219 bounded slice)
+
+**Copy selected** in Commands reuses the existing remote-copy destination picker
+and separate guarded Copy confirmation for exactly one original selected file or
+folder. Shortcut help shares count/busy availability. This is palette-only, not
+OS clipboard export; Ctrl/Cmd+C remains unbound and native editing/IME behavior
+is preserved. Loading/error/closed/disposed views, busy operations, modal/covered
+routes and obsolete listing/navigation/filter/mode generations reject admission.
+Existing ciphertext-only operations, collision checks, bounded folder copies and
+ambiguous-outcome/no-blind-retry semantics are unchanged. Cancel before the Copy
+attempt sends no copy write; destination reads are expected.
+
+Seven new production FilesPage/native sealed-name widget regressions cover file/
+folder List/Grid palette dispatch, exact source identity, destination selection,
+separate confirmation and cancellation, disabled counts/help inventory, native
+text Copy through a mocked platform clipboard channel, IME exclusion, stale
+palette/Actions, refresh/error/filter/mode invalidation, modal/covered routes and
+close/disposal. The initial six regressions fail against old production (missing
+command); disconnecting only Copy dispatch fails all four file/folder List/Grid
+adapter cases. Restored targeted tests pass all seven. Canonical
+`bash scripts/dev-check.sh flutter` exited 0: release FFI build, clean analysis,
+**1,123 tests passed / six skips**, Flutter 3.47.9 / Dart 3.13.7. Task containers
+and networks were removed. The SDK's nonfatal tag-fetch DNS warning persists.
+Existing native Copy and explicit-confirmation/no-retry tests pass in that suite;
+these admission fixtures do not establish installed remote-copy or OS clipboard
+acceptance. Installed keyboard/IME/accessibility/performance checks remain #222;
+Delete/Move/Copy direct shortcuts and broader #219 stages remain open.
+
 ## Single-selected F2 / Rename command (#219 bounded slice)
 
 **F2** with listing-self primary focus and explicit palette **Rename selected**
