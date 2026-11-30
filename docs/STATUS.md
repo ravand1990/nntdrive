@@ -1,5 +1,34 @@
 # Project status
 
+## Single-selected F2 / Rename command (#219 bounded slice)
+
+**F2** with listing-self primary focus and explicit palette **Rename selected**
+open the existing guarded rename dialog for exactly one original selected file or
+folder. Shortcut help shares the command and disabled reason. Confirmation uses
+unchanged local authenticated sibling/collision preflight and conditional
+ciphertext-only rename; cancellation performs no preflight or write. No new
+mutation protocol, automatic retry, plaintext storage or inline rename is added.
+Editing/IME, focused toolbar/checkbox controls, modal/covered routes,
+loading/error/closed/disposed views, repeats, rename-busy state and obsolete
+listing/navigation/filter/mode generations cannot admit the direct shortcut.
+Palette results retain the existing generation/current-route guards.
+
+Ten new production FilesPage/native sealed-name regressions cover file/folder
+List/Grid F2 and explicit palette dispatch, cancellation, repeat/modal handling,
+empty/multiple selection, editing/IME/control focus, covered routes, stale
+palette/Actions/activators, refresh/error, filter/mode invalidation and close/
+disposal. Original production fails all ten; independently disconnecting only
+Rename dispatch fails all eight positive adapter cases. Restored targeted tests
+pass all ten through the pinned wrapper. Canonical
+`bash scripts/dev-check.sh flutter` exited 0 with release FFI build, clean
+analysis and **1,116 tests / six skips** (Flutter 3.47.9 / Dart 3.13.7); project
+containers/networks were removed. Existing authenticated-ciphertext/collision/
+conditional-conflict/no-retry rename tests remain unchanged and pass in that
+suite. Nonfatal SDK tag-fetch permission/DNS warnings remain. Installed keyboard/
+IME/accessibility/performance acceptance remains #222, not established by these
+fixtures. Delete/Move/Copy keys, inline rename/drop, embedded shell and broader
+visual/mobile stages remain open; parent #219 is not complete.
+
 ## Single-selected Enter / Open command (#219 bounded slice)
 
 **Enter** with focus on the listing itself and palette/help **Open selected**

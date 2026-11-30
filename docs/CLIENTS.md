@@ -51,12 +51,23 @@ sheet returns listing focus. A focused toolbar button or checkbox keeps its own
 Enter behavior; editing/IME, modal/covered routes, loading/error/closed views,
 repeated keys and obsolete generation callbacks cannot admit listing Open.
 
+With the same listing-self focus, **F2** opens **Rename selected** for exactly one
+original selected file or folder. Commands offers the same explicit action and
+Shortcut help lists F2 and its disabled reason. This uses the existing rename
+dialog, not inline editing: only its separate confirmation admits the guarded
+rename. Cancel performs no preflight or write. Names and collision comparisons
+stay local; the existing fresh authenticated sibling check and conditional
+ciphertext-only rename are unchanged. Stale listing/navigation/filter/mode
+generations, editing/IME, focused controls, modal/covered routes, loading/error,
+closed/disposed views, repeats and a rename already in progress reject admission.
+No automatic retry or compensating write is introduced.
+
 Selection and original model references live only in page RAM. Refresh (including
 failure), navigation, close and disposal clear it; changing the folder filter
 clears selections while retaining mode, so hidden entries are not selected.
 List/Grid, sort and appearance changes preserve the current selection. Retained
 selection callbacks reject old listing/navigation/mode/filter generations even
-when transport reuses a model. Listing-focused Enter, Ctrl/Cmd+A, Escape and Alt+Enter
+when transport reuses a model. Listing-focused Enter, F2, Ctrl/Cmd+A, Escape and Alt+Enter
 are described below; text-field Ctrl/Cmd+A remains editing. Ctrl-click, Shift
 ranges, long-press entry and batch writes remain future work. Existing guarded
 single-item operations outside selection mode are unchanged. Synthetic 10k lazy
@@ -229,6 +240,7 @@ width-capped dialog scrolls, including its header/search on short windows.
 | Escape | Dismiss Details first, otherwise clear selection while staying in mode |
 | Alt+Enter | Existing read-only Details for exactly one selected item |
 | Enter | Open selected: existing folder navigation or file action sheet; listing-self focus only |
+| F2 | Rename selected: existing guarded confirmation dialog; listing-self focus only |
 | Shift+F10 | Existing Item actions sheet for exactly one selected original item |
 
 The palette also delegates Global/Devices, Sync, Activity, Trash and
@@ -243,7 +255,7 @@ Successful selection and Escape restore browser focus (filter selection focuses
 its field). A field's own select-all/delete/copy/paste behavior is not replaced.
 
 The item shortcuts require focus within the folder listing or its controls
-(Enter requires the listing itself, preserving focused controls' activation),
+(Enter and F2 require the listing itself, preserving focused controls' activation),
 not the app bar, navigation or folder-filter field. Pointer entry into the listing
 and **Select items** transfer focus there. Ctrl/Cmd+A enters selection mode if
 needed, including offscreen lazy items; it never selects hidden/account entries.

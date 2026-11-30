@@ -180,7 +180,7 @@ only the bounded browser-level subset described below is implemented. Use
 | Intent | Desktop binding | Safety/availability |
 |---|---|---|
 | Open selected | Enter | Implemented for exactly one original selected listing item with listing-self focus: existing folder navigation or file action sheet, not implicit preview/download. Palette/help share availability. Focused controls keep their own Enter behavior. |
-| Rename | F2 | Not implemented; future admission must keep guarded preflight. |
+| Rename selected | F2 | Implemented for exactly one original selected listing item with listing-self focus; existing guarded rename dialog, authenticated preflight and conditional write. Explicit palette action shares availability; not inline rename. |
 | Delete | Delete | Existing logical-delete confirmation; never permanent purge by shortcut. |
 | Move / Copy | Ctrl+Shift+M / Ctrl+Shift+C | Destination picker; Copy is an explicit operation, not plaintext clipboard export. |
 | Select all / clear | Ctrl+A / Escape | Focused file view only; Escape closes transient UI before clearing selection. |
@@ -256,8 +256,14 @@ files show the guarded action sheet, never an implicit content transfer or
 external application. Enter requires listing-self focus so toolbar and checkbox
 activation stays native; palette/help use the same count/availability registry.
 Stale palette choices reject disposed/covered routes before consulting context.
-No batch operations, Ctrl-click/range/long-press selection or mutation shortcuts
-are delivered. Production native sealed-name
+The next bounded increment adds **F2 / Rename selected** for exactly one original
+selected file or folder, reusing `_runItemAction` and the existing rename dialog,
+local authenticated sibling/collision preflight and conditional ciphertext-only
+write. F2 requires listing-self focus; the palette action is explicit and shares
+count/busy availability and generation guards. Cancellation admits no preflight
+or write; no automatic or blind mutation retry is added. This is not inline rename.
+No batch operations, Ctrl-click/range/long-press selection or Delete/Move/Copy
+shortcuts are delivered. Production native sealed-name
 fixtures exercise behavior and synthetic 10k lazy construction, not installed
 performance/accessibility acceptance (#222). All broader #219 stages remain open;
 older progress paragraphs describe their own earlier delivery boundaries.

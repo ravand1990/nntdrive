@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 /// Browser adapters, including listing selection, Details and the shared item menu.
-/// Direct mutations and item opening are deliberately not registered here.
+/// Commands delegate to existing opening and guarded mutation adapters.
 class BrowserCommand {
   const BrowserCommand(
     this.id,
@@ -172,7 +172,8 @@ class _BrowserCommandPaletteState extends State<BrowserCommandPalette> {
                           'Item shortcuts require focus in the folder listing: Ctrl/Cmd+A selects loaded filtered items, Escape closes Details before clearing selection, and Alt+Enter shows Details for exactly one selected item. '
                           'Shift+F10 opens the existing item action menu for exactly one selected item; choosing an action remains explicit. '
                           'Enter with focus on the listing itself opens exactly one selected item: existing folder navigation or the file action sheet, not automatic preview/download. '
-                          'Selection commands are unfinished: direct rename, delete, move and copy shortcuts. '
+                          'F2 with focus on the listing itself opens the guarded rename dialog for exactly one selected item; confirmation remains explicit. '
+                          'Selection commands are unfinished: delete, move and copy shortcuts. '
                           'No destructive shortcut is registered.',
                         ),
                       ),

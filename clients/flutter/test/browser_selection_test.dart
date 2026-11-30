@@ -68,6 +68,167 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  for (final grid in [false, true]) {
+    for (final palette in [false, true]) {
+      for (final folder in [false, true]) {
+        testWidgets('selected Rename ${palette ? 'palette' : 'F2'} production ${folder ? 'folder' : 'file'} ${grid ? 'grid' : 'list'}', (tester) async {
+          final (_, api, _) = await mount(tester);
+          if (grid) {
+            await tester.tap(find.text('Grid'));
+            await tester.pumpAndSettle();
+          }
+          await select(tester);
+          final label = folder ? 'Entry 00000' : 'Entry 00001';
+          await tester.tap(find.text(label));
+          await tester.pumpAndSettle();
+          final calls = api.parents.length;
+          if (palette) {
+            await chord(tester, LogicalKeyboardKey.keyK);
+            await tester.pumpAndSettle();
+            await tester.enterText(find.widgetWithText(TextField, 'Search commands'), 'Rename selected');
+            await tester.pumpAndSettle();
+            // Explicit pointer dispatch, not an F2 hidden behind the palette.
+            await tester.tap(find.byKey(const ValueKey('command-selection-rename')));
+          } else {
+            await tester.sendKeyEvent(LogicalKeyboardKey.f2);
+          }
+          await tester.pumpAndSettle();
+          expect(find.widgetWithText(AlertDialog, folder ? 'Rename folder' : 'Rename file'), findsOneWidget);
+          expect(tester.widget<TextField>(find.byType(TextField).last).controller!.text, label);
+          await tester.sendKeyDownEvent(LogicalKeyboardKey.f2);
+          await tester.sendKeyRepeatEvent(LogicalKeyboardKey.f2);
+          await tester.sendKeyUpEvent(LogicalKeyboardKey.f2);
+          await tester.pumpAndSettle();
+          expect(find.byType(AlertDialog), findsOneWidget);
+          await tester.tap(find.text('Cancel'));
+          await tester.pumpAndSettle();
+          expect(api.parents.length, calls, reason: 'Admission and cancellation perform no preflight or write');
+          expect(tester.takeException(), isNull);
+        });
+      }
+    }
+  }
+
+  testWidgets('selected Rename excludes empty multiple editing IME toolbar modal and covered routes', (tester) async {
+    await mount(tester);
+    await select(tester);
+    for (final count in [0, 2]) {
+      if (count == 2) {
+        await tester.tap(find.text('Entry 00000'));
+        await tester.tap(find.text('Entry 00001'));
+        await tester.pumpAndSettle();
+      }
+      await tester.sendKeyEvent(LogicalKeyboardKey.f2);
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
+      await chord(tester, LogicalKeyboardKey.keyK);
+      await tester.pumpAndSettle();
+      final command = tester.widget<BrowserCommandPalette>(find.byType(BrowserCommandPalette))
+          .commands.singleWhere((c) => c.id == 'selection-rename');
+      expect(command.disabledReason, 'Select exactly one item');
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+    }
+    await tester.tap(find.text('Entry 00000'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(TextField));
+    await tester.sendKeyEvent(LogicalKeyboardKey.f2);
+    final editable = tester.widget<EditableText>(find.byType(EditableText));
+    editable.controller.value = const TextEditingValue(text: 'Entry',
+        selection: TextSelection.collapsed(offset: 5), composing: TextRange(start: 0, end: 5));
+    await tester.sendKeyEvent(LogicalKeyboardKey.f2);
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    final clear = find.widgetWithText(TextButton, 'Clear selection');
+    await tester.ensureVisible(clear);
+    Focus.of(tester.element(find.descendant(of: clear, matching: find.byType(Text)).first)).requestFocus();
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.f2);
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    await tester.tap(find.byTooltip('New'));
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.f2);
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    Navigator.of(tester.element(find.byType(BottomSheet))).pop();
+    await tester.pumpAndSettle();
+    final context = tester.element(find.byType(FilesPage));
+    Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const Scaffold(body: Text('Covered'))));
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.f2);
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('selected Rename rejects stale generation palette loading error filter mode close disposal', (tester) async {
+    final (session, api, _) = await mount(tester);
+    await select(tester);
+    await tester.tap(find.text('Entry 00000'));
+    await tester.pumpAndSettle();
+    late CallbackAction<BrowserCommandIntent> action;
+    late BrowserKeyActivator key;
+    void snapshot() {
+      action = tester.widgetList<Actions>(find.byType(Actions))
+          .map((a) => a.actions[BrowserCommandIntent]).whereType<CallbackAction<BrowserCommandIntent>>().single;
+      key = tester.widgetList<Shortcuts>(find.byType(Shortcuts))
+          .expand((s) => s.shortcuts.entries)
+          .singleWhere((e) => e.value is BrowserCommandIntent && (e.value as BrowserCommandIntent).id == 'selection-rename').key as BrowserKeyActivator;
+      expect(key.admit(), isTrue);
+    }
+    void stale() {
+      expect(key.admit(), isFalse);
+      const ActionDispatcher().invokeAction(action, const BrowserCommandIntent('selection-rename'));
+    }
+    snapshot();
+    await chord(tester, LogicalKeyboardKey.keyK);
+    await tester.pumpAndSettle();
+    final tile = tester.widget<ListTile>(find.byKey(const ValueKey('command-selection-rename')));
+    final gate = Completer<void>();
+    api.gate = gate.future;
+    final refreshing = tester.widget<RefreshIndicator>(find.byType(RefreshIndicator)).onRefresh();
+    await tester.pump();
+    stale();
+    tile.onTap!();
+    await tester.sendKeyEvent(LogicalKeyboardKey.f2);
+    api.fail = true;
+    gate.complete();
+    await refreshing;
+    await tester.pumpAndSettle();
+    stale();
+    api.gate = null;
+    api.fail = false;
+    await tester.tap(find.text('Retry'));
+    await tester.pumpAndSettle();
+    await select(tester);
+    await tester.tap(find.text('Entry 00000'));
+    await tester.pumpAndSettle();
+    stale();
+    snapshot();
+    await tester.enterText(find.byType(TextField), 'Entry');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Entry 00000'));
+    await tester.pumpAndSettle();
+    stale();
+    snapshot();
+    await tapLabel(tester, 'Exit selection');
+    await select(tester);
+    await tester.tap(find.text('Entry 00000'));
+    await tester.pumpAndSettle();
+    stale();
+    snapshot();
+    session.search.close();
+    await tester.pumpAndSettle();
+    stale();
+    await tester.sendKeyEvent(LogicalKeyboardKey.f2);
+    await tester.pumpWidget(const MaterialApp(home: SizedBox()));
+    stale();
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   for (final palette in [false, true]) {
     for (final folder in [false, true]) {
       testWidgets('selected Open ${palette ? 'palette' : 'Enter'} uses production ${folder ? 'folder' : 'file'} adapter', (tester) async {

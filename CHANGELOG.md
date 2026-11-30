@@ -8,6 +8,8 @@ release workflow refuses to publish if the entry is missing.
 
 ### Features
 
+- **F2** in the focused folder listing and explicit **Rename selected** in Commands open the existing guarded rename dialog for exactly one original selected file or folder (#219 bounded slice); Shortcut help lists the same command and availability. Confirmation, local authenticated collision checks and conditional ciphertext-only rename remain unchanged; cancellation sends no write and ambiguous writes are never retried automatically. Editing/IME, focused controls, modal/covered routes, loading/error/closed views, repeats and obsolete generations cannot admit F2. This is not inline rename; Delete/Move/Copy shortcuts and broader redesign remain open, with installed acceptance still #222.
+
 - **Enter** in the focused folder listing and **Open selected** in Commands/Shortcut help open exactly one original selected item (#219 bounded slice). Folders use existing authenticated navigation; files use the existing action sheet, not an automatic preview/download or external application. Editing/IME, focused toolbar controls, modal/loading/error/closed views, repeats and obsolete callbacks cannot admit the listing command. No new mutation, crypto, transport or persistence behavior; other item keys and broader redesign remain unfinished, with installed acceptance still #222.
 
 ## [0.39.0] - 2026-11-30

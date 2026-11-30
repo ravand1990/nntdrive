@@ -1439,7 +1439,17 @@ class _FilesPageState extends State<FilesPage> {
     _open(file);
   }
 
-  // Enter belongs to the listing itself, not a focused toolbar/checkbox control.
+  void _selectionRename() {
+    if (!_browserCommandsReady || _renaming || _selectedFiles.length != 1) return;
+    final file = _selectedFiles.values.single;
+    if (!identical(_listingFilesById[file.id], file)) return;
+    _dismissDetails();
+    _listingFocus.requestFocus();
+    // Reuse the ordinary guarded dialog/preflight/conditional-write path.
+    _runItemAction(file, ItemActionKind.rename);
+  }
+
+  // Direct Open/Rename belong to the listing, not toolbar/checkbox controls.
   bool get _admitSelectionOpen => _listingFocus.hasPrimaryFocus;
 
   // A retained shortcut/action must not be revived by reused transport models.
@@ -1454,7 +1464,7 @@ class _FilesPageState extends State<FilesPage> {
 
   static bool _isListingCommand(String id) =>
       id == 'select-all' || id == 'clear-selection' || id == 'selection-details' ||
-      id == 'selection-actions' || id == 'selection-open';
+      id == 'selection-actions' || id == 'selection-open' || id == 'selection-rename';
 
   Widget _selectionControls(List<RemoteFile> visible) {
     if (!_selectionMode) {
@@ -1523,6 +1533,9 @@ class _FilesPageState extends State<FilesPage> {
         disabledReason: _selectedFiles.length != 1 ? 'Select exactly one item' : null),
     BrowserCommand('selection-open', 'Open selected', binding: 'Enter',
         disabledReason: _selectedFiles.length != 1 ? 'Select exactly one item' : null),
+    BrowserCommand('selection-rename', 'Rename selected', binding: 'F2',
+        disabledReason: _selectedFiles.length != 1 ? 'Select exactly one item'
+            : _renaming ? 'Rename in progress' : null),
     BrowserCommand('selection-actions', 'Item actions', binding: 'Shift+F10',
         disabledReason: _selectedFiles.length != 1 ? 'Select exactly one item' : null),
     const BrowserCommand('refresh', 'Refresh folder', binding: 'F5'),
@@ -1603,6 +1616,7 @@ class _FilesPageState extends State<FilesPage> {
         _selectionDetails();
       case 'selection-actions': _selectionActions();
       case 'selection-open': _selectionOpen();
+      case 'selection-rename': _selectionRename();
       case 'refresh': _refresh();
       case 'filter': _folderFilterFocus.requestFocus();
       case 'search': _openAccountSearch();
@@ -1632,6 +1646,9 @@ class _FilesPageState extends State<FilesPage> {
     BrowserKeyActivator(LogicalKeyboardKey.enter,
       admit: () => admitListing() && _admitSelectionOpen && _selectedFiles.length == 1):
       const BrowserCommandIntent('selection-open'),
+    BrowserKeyActivator(LogicalKeyboardKey.f2,
+      admit: () => admitListing() && _admitSelectionOpen && !_renaming && _selectedFiles.length == 1):
+      const BrowserCommandIntent('selection-rename'),
     BrowserKeyActivator(LogicalKeyboardKey.enter, alt: true,
       admit: () => admitListing() && _selectedFiles.length == 1):
       const BrowserCommandIntent('selection-details'),
@@ -3522,7 +3539,8 @@ class _FilesPageState extends State<FilesPage> {
               if (intent.id == 'close-details') {
                 if (_browserCommandsReady && _detailsPane != null) _dismissDetails();
               } else if (_isListingCommand(intent.id)) {
-                if (admitListing() && (intent.id != 'selection-open' || _admitSelectionOpen)) {
+                if (admitListing() &&
+                    ((intent.id != 'selection-open' && intent.id != 'selection-rename') || _admitSelectionOpen)) {
                   _runBrowserCommand(intent.id);
                 }
               } else if (_admitBrowserKey) {
