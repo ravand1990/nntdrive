@@ -42,12 +42,21 @@ System Back closes docked Details first, then exits selection before going Up.
 Exactly one selected item exposes the existing read-only **Selection details**;
 there are no batch operations or placeholder mutation actions.
 
+With focus on the listing itself, **Enter** invokes **Open selected** for exactly
+one selected original entry. The same command and disabled reason appear in
+Commands and Shortcut help. Folders use the existing authenticated folder-open
+adapter; files open the existing item action sheet for an explicit next choice,
+not an automatic preview, download or external application. Dismissing the file
+sheet returns listing focus. A focused toolbar button or checkbox keeps its own
+Enter behavior; editing/IME, modal/covered routes, loading/error/closed views,
+repeated keys and obsolete generation callbacks cannot admit listing Open.
+
 Selection and original model references live only in page RAM. Refresh (including
 failure), navigation, close and disposal clear it; changing the folder filter
 clears selections while retaining mode, so hidden entries are not selected.
 List/Grid, sort and appearance changes preserve the current selection. Retained
 selection callbacks reject old listing/navigation/mode/filter generations even
-when transport reuses a model. Listing-focused Ctrl/Cmd+A, Escape and Alt+Enter
+when transport reuses a model. Listing-focused Enter, Ctrl/Cmd+A, Escape and Alt+Enter
 are described below; text-field Ctrl/Cmd+A remains editing. Ctrl-click, Shift
 ranges, long-press entry and batch writes remain future work. Existing guarded
 single-item operations outside selection mode are unchanged. Synthetic 10k lazy
@@ -219,6 +228,7 @@ width-capped dialog scrolls, including its header/search on short windows.
 | Ctrl/Cmd+A | Select all loaded entries matching the current folder filter |
 | Escape | Dismiss Details first, otherwise clear selection while staying in mode |
 | Alt+Enter | Existing read-only Details for exactly one selected item |
+| Enter | Open selected: existing folder navigation or file action sheet; listing-self focus only |
 | Shift+F10 | Existing Item actions sheet for exactly one selected original item |
 
 The palette also delegates Global/Devices, Sync, Activity, Trash and
@@ -232,7 +242,8 @@ invalidate an open palette; a result from an obsolete view cannot dispatch.
 Successful selection and Escape restore browser focus (filter selection focuses
 its field). A field's own select-all/delete/copy/paste behavior is not replaced.
 
-The item shortcuts require focus within the folder listing or its controls,
+The item shortcuts require focus within the folder listing or its controls
+(Enter requires the listing itself, preserving focused controls' activation),
 not the app bar, navigation or folder-filter field. Pointer entry into the listing
 and **Select items** transfer focus there. Ctrl/Cmd+A enters selection mode if
 needed, including offscreen lazy items; it never selects hidden/account entries.
@@ -254,7 +265,7 @@ retained choices reject obsolete generations, model identity, noncurrent routes
 and currently disabled actions. This is not a batch mutation or direct destructive
 shortcut. The platform ContextMenu key is not bound in this slice.
 
-Direct item open/rename/delete/move/copy keys remain **unfinished**, not
+Direct item rename/delete/move/copy keys remain **unfinished**, not
 disabled promises of implemented actions.
 Alt+Left/Right now follows listing history (below); Alt+Up is parent navigation,
 not visit history. No destructive browser shortcut is registered. Ctrl and Cmd

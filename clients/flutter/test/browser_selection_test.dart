@@ -68,6 +68,178 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  for (final palette in [false, true]) {
+    for (final folder in [false, true]) {
+      testWidgets('selected Open ${palette ? 'palette' : 'Enter'} uses production ${folder ? 'folder' : 'file'} adapter', (tester) async {
+        final (_, api, _) = await mount(tester);
+        await select(tester);
+        final index = folder ? 0 : 1;
+        await tester.tap(find.text('Entry 0000$index'));
+        await tester.pumpAndSettle();
+        if (palette) {
+          await chord(tester, LogicalKeyboardKey.keyK);
+          await tester.pumpAndSettle();
+          await tester.enterText(find.widgetWithText(TextField, 'Search commands'), 'Open selected');
+        }
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        if (folder) {
+          // Navigation refresh and existing local-availability inspection both
+          // list the opened folder; neither is a second command admission.
+          expect(api.parents.where((p) => p != null), [api.entries.first.id, api.entries.first.id]);
+          expect(find.byTooltip('Up one folder'), findsOneWidget);
+          expect(find.byType(ItemActionsSheet), findsNothing);
+        } else {
+          final sheet = tester.widget<ItemActionsSheet>(find.byType(ItemActionsSheet));
+          expect(sheet.title, 'Entry 00001');
+          expect(sheet.specs.map((s) => s.kind), contains(ItemActionKind.preview));
+          expect(api.parents.where((p) => p != null), isEmpty);
+          // A held Enter must not admit a second menu; dismiss restores listing focus.
+          await tester.sendKeyDownEvent(LogicalKeyboardKey.enter);
+          await tester.sendKeyRepeatEvent(LogicalKeyboardKey.enter);
+          await tester.sendKeyUpEvent(LogicalKeyboardKey.enter);
+          await tester.pumpAndSettle();
+          expect(find.byType(ItemActionsSheet), findsOneWidget);
+          await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+          await tester.pumpAndSettle();
+          await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+          await tester.pumpAndSettle();
+          expect(find.text('0 selected'), findsOneWidget);
+        }
+        expect(tester.takeException(), isNull);
+      });
+    }
+  }
+
+  testWidgets('selected Open disables empty/multiple and excludes editing IME toolbar modal', (tester) async {
+    final (_, api, _) = await mount(tester);
+    await select(tester);
+    for (final count in [0, 2]) {
+      if (count == 2) {
+        await tester.tap(find.text('Entry 00000'));
+        await tester.tap(find.text('Entry 00001'));
+        await tester.pumpAndSettle();
+      }
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(find.byType(ItemActionsSheet), findsNothing);
+      await chord(tester, LogicalKeyboardKey.keyK);
+      await tester.pumpAndSettle();
+      final command = tester.widget<BrowserCommandPalette>(find.byType(BrowserCommandPalette))
+          .commands.singleWhere((c) => c.id == 'selection-open');
+      expect(command.disabledReason, 'Select exactly one item');
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+    }
+    await tester.tap(find.text('Entry 00000'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(TextField));
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    final editable = tester.widget<EditableText>(find.byType(EditableText));
+    editable.controller.value = const TextEditingValue(text: 'Entry',
+        selection: TextSelection.collapsed(offset: 5), composing: TextRange(start: 0, end: 5));
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(find.byType(ItemActionsSheet), findsNothing);
+    // A focused listing toolbar button must retain its own Enter activation.
+    final clear = find.widgetWithText(TextButton, 'Clear selection');
+    await tester.ensureVisible(clear);
+    Focus.of(tester.element(find.descendant(of: clear, matching: find.byType(Text)).first)).requestFocus();
+    await tester.pumpAndSettle();
+    final openKeys = tester.widgetList<Shortcuts>(find.byType(Shortcuts))
+        .expand((s) => s.shortcuts.entries)
+        .where((e) => e.value is BrowserCommandIntent && (e.value as BrowserCommandIntent).id == 'selection-open');
+    expect(openKeys, hasLength(1));
+    expect((openKeys.single.key as BrowserKeyActivator).admit(), isFalse);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(find.byType(ItemActionsSheet), findsNothing);
+    await tester.tap(find.byTooltip('New'));
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(find.byType(ItemActionsSheet), findsNothing);
+    Navigator.of(tester.element(find.byType(BottomSheet))).pop();
+    await tester.pumpAndSettle();
+    await chord(tester, LogicalKeyboardKey.slash);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('command-selection-open')), findsOneWidget);
+    expect(find.textContaining('Enter with focus on the listing itself'), findsOneWidget);
+    expect(find.textContaining('direct item open'), findsNothing);
+    expect(api.parents.where((p) => p != null), isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('selected Open rejects retained dispatch and stale palette through loading error filter mode close disposal', (tester) async {
+    final (session, api, _) = await mount(tester);
+    await select(tester);
+    await tester.tap(find.text('Entry 00000'));
+    await tester.pumpAndSettle();
+    var action = tester.widgetList<Actions>(find.byType(Actions))
+        .map((a) => a.actions[BrowserCommandIntent]).whereType<CallbackAction<BrowserCommandIntent>>().single;
+    var keys = tester.widgetList<Shortcuts>(find.byType(Shortcuts))
+        .expand((s) => s.shortcuts.entries)
+        .where((e) => e.value is BrowserCommandIntent && (e.value as BrowserCommandIntent).id == 'selection-open').toList();
+    expect(keys, hasLength(1));
+    void snapshot() {
+      action = tester.widgetList<Actions>(find.byType(Actions))
+          .map((a) => a.actions[BrowserCommandIntent]).whereType<CallbackAction<BrowserCommandIntent>>().single;
+      keys = tester.widgetList<Shortcuts>(find.byType(Shortcuts))
+          .expand((s) => s.shortcuts.entries)
+          .where((e) => e.value is BrowserCommandIntent && (e.value as BrowserCommandIntent).id == 'selection-open').toList();
+      expect((keys.single.key as BrowserKeyActivator).admit(), isTrue);
+    }
+    void stale() {
+      expect((keys.single.key as BrowserKeyActivator).admit(), isFalse);
+      const ActionDispatcher().invokeAction(action, const BrowserCommandIntent('selection-open'));
+    }
+    await chord(tester, LogicalKeyboardKey.keyK);
+    await tester.pumpAndSettle();
+    final commandTile = tester.widget<ListTile>(find.byKey(const ValueKey('command-selection-open')));
+    final gate = Completer<void>();
+    api.gate = gate.future;
+    final refreshing = tester.widget<RefreshIndicator>(find.byType(RefreshIndicator)).onRefresh();
+    await tester.pump();
+    stale();
+    commandTile.onTap!();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    api.fail = true;
+    gate.complete();
+    await refreshing;
+    await tester.pumpAndSettle();
+    stale();
+    api.gate = null;
+    api.fail = false;
+    await tester.tap(find.text('Retry'));
+    await tester.pumpAndSettle();
+    await select(tester);
+    await tester.tap(find.text('Entry 00000'));
+    await tester.pumpAndSettle();
+    stale(); // Same original transport object must not revive an old action.
+    snapshot(); // Independently exercise the filter generation, not just refresh.
+    await tester.enterText(find.byType(TextField), 'Entry');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Entry 00000'));
+    await tester.pumpAndSettle();
+    stale();
+    snapshot(); // Independently exercise exiting and re-entering selection mode.
+    await tapLabel(tester, 'Exit selection');
+    await select(tester);
+    await tester.tap(find.text('Entry 00000'));
+    await tester.pumpAndSettle();
+    stale();
+    snapshot(); // Current commands must also reject session close.
+    session.search.close();
+    await tester.pumpAndSettle();
+    stale();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpWidget(const MaterialApp(home: SizedBox()));
+    stale();
+    await tester.pumpAndSettle();
+    expect(api.parents.where((p) => p != null), isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('item context keyboard and palette reuse real actions and restore listing focus', (tester) async {
     final (_, api, _) = await mount(tester);
     final calls = api.parents.length;

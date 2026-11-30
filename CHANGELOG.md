@@ -6,6 +6,10 @@ release workflow refuses to publish if the entry is missing.
 
 ## [Unreleased]
 
+### Features
+
+- **Enter** in the focused folder listing and **Open selected** in Commands/Shortcut help open exactly one original selected item (#219 bounded slice). Folders use existing authenticated navigation; files use the existing action sheet, not an automatic preview/download or external application. Editing/IME, focused toolbar controls, modal/loading/error/closed views, repeats and obsolete callbacks cannot admit the listing command. No new mutation, crypto, transport or persistence behavior; other item keys and broader redesign remain unfinished, with installed acceptance still #222.
+
 ## [0.39.0] - 2026-11-30
 
 ### Bug fixes
