@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-/// Browser-level adapters only. Item/selection operations deliberately do not
-/// belong to this bounded registry until a listing-scoped selection model exists.
+/// Browser adapters, including read-only listing selection and Details.
+/// Mutations and item opening are deliberately not registered here.
 class BrowserCommand {
   const BrowserCommand(
     this.id,
@@ -167,9 +167,10 @@ class _BrowserCommandPaletteState extends State<BrowserCommandPalette> {
                         padding: EdgeInsets.all(8),
                         child: Text(
                           'Shortcuts apply only in the ready, uncovered browser, outside text editing and IME composition. '
-                          'Ctrl and Cmd variants are accepted for K, /, F and Shift+F. '
-                          'Selection commands are unfinished: item open, rename, delete, move, copy, select-all, clear selection and context-menu keys. '
-                          'Breadcrumb/history Back and Forward shortcuts are also unfinished. No destructive shortcut is registered.',
+                          'Ctrl and Cmd variants are accepted for K, /, F, Shift+F and A. '
+                          'Item shortcuts require focus in the folder listing: Ctrl/Cmd+A selects loaded filtered items, Escape closes Details before clearing selection, and Alt+Enter shows Details for exactly one selected item. '
+                          'Selection commands are unfinished: item open, rename, delete, move, copy and context-menu keys. '
+                          'No destructive shortcut is registered.',
                         ),
                       ),
                   ],

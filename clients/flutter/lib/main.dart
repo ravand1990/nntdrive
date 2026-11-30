@@ -1393,11 +1393,45 @@ class _FilesPageState extends State<FilesPage> {
     final admit = _selectionAdmission;
     return (file) {
       if (!admit() || !identical(_listingFilesById[file.id], file)) return;
+      _listingFocus.requestFocus();
       setState(() {
         if (_selectedFiles.remove(file.id) == null) _selectedFiles[file.id] = file;
       });
     };
   }
+
+  List<RemoteFile> get _visibleFiles =>
+      _browserListing.visible(_browserSort, _browserDescending, _search);
+
+  void _selectAllVisible() {
+    if (!_browserCommandsReady || _visibleFiles.isEmpty) return;
+    _dismissDetails();
+    _listingFocus.requestFocus();
+    setState(() {
+      if (!_selectionMode) ++_selectionGeneration;
+      _selectionMode = true;
+      _selectedFiles..clear()..addEntries(_visibleFiles.map((f) => MapEntry(f.id, f)));
+    });
+  }
+
+  void _selectionDetails() {
+    if (!_browserCommandsReady || _selectedFiles.length != 1) return;
+    final file = _selectedFiles.values.single;
+    if (identical(_listingFilesById[file.id], file)) _showDetails(file);
+  }
+
+  // A retained shortcut/action must not be revived by reused transport models.
+  bool Function() get _listingKeyAdmission {
+    final generation = _refreshGeneration;
+    final navigation = _navigationGeneration;
+    final selection = _selectionGeneration;
+    return () => _admitBrowserKey && _listingFocus.hasFocus &&
+        generation == _refreshGeneration && navigation == _navigationGeneration &&
+        selection == _selectionGeneration;
+  }
+
+  static bool _isListingCommand(String id) =>
+      id == 'select-all' || id == 'clear-selection' || id == 'selection-details';
 
   Widget _selectionControls(List<RemoteFile> visible) {
     if (!_selectionMode) {
@@ -1410,6 +1444,7 @@ class _FilesPageState extends State<FilesPage> {
             return;
           }
           _dismissDetails();
+          _listingFocus.requestFocus();
           setState(() { ++_selectionGeneration; _selectionMode = true; });
         } : null;
       return IconButton(tooltip: 'Select items', onPressed: onSelect,
@@ -1428,9 +1463,7 @@ class _FilesPageState extends State<FilesPage> {
         scrollDirection: Axis.horizontal,
         child: Row(children: [
           Tooltip(message: 'Select all entries in the loaded filtered folder view, not the account',
-            child: button('Select all visible', () => setState(() {
-              _selectedFiles..clear()..addEntries(visible.map((f) => MapEntry(f.id, f)));
-            }))),
+            child: button('Select all visible', _selectAllVisible)),
           button('Clear selection', () => _clearSelection(exit: false)),
           if (file != null) button('Selection details', () {
             if (_selectedFiles.length == 1 && identical(_selectedFiles[file.id], file)) {
@@ -1445,6 +1478,7 @@ class _FilesPageState extends State<FilesPage> {
   final _folderFilter = TextEditingController();
   final _folderFilterFocus = FocusNode();
   final _browserFocus = FocusNode();
+  final _listingFocus = FocusNode(debugLabel: 'Folder listing');
   DialogRoute<String>? _commandsRoute;
 
   bool get _browserCommandsReady => mounted && !_loading && !_resolvingLocation && _error == null &&
@@ -1458,6 +1492,12 @@ class _FilesPageState extends State<FilesPage> {
   }
 
   List<BrowserCommand> get _browserCommands => [
+    BrowserCommand('select-all', 'Select all visible', binding: 'Ctrl/Cmd+A',
+        disabledReason: _visibleFiles.isEmpty ? 'No loaded matching items' : null),
+    BrowserCommand('clear-selection', 'Clear selection', binding: 'Escape',
+        disabledReason: _selectedFiles.isEmpty ? 'No selected items' : null),
+    BrowserCommand('selection-details', 'Selection details', binding: 'Alt+Enter',
+        disabledReason: _selectedFiles.length != 1 ? 'Select exactly one item' : null),
     const BrowserCommand('refresh', 'Refresh folder', binding: 'F5'),
     const BrowserCommand('filter', 'Focus folder filter', binding: 'Ctrl/Cmd+Shift+F'),
     const BrowserCommand('search', 'Search all files', binding: 'Ctrl/Cmd+F'),
@@ -1505,6 +1545,7 @@ class _FilesPageState extends State<FilesPage> {
     if (!_browserCommandsReady) return;
     final generation = _refreshGeneration;
     final navigation = _navigationGeneration;
+    final selection = _selectionGeneration;
     final route = DialogRoute<String>(context: context,
       builder: (_) => BrowserCommandPalette(commands: _browserCommands, help: help));
     _commandsRoute = route;
@@ -1512,6 +1553,7 @@ class _FilesPageState extends State<FilesPage> {
     if (!identical(_commandsRoute, route)) return;
     _commandsRoute = null;
     if (generation != _refreshGeneration || navigation != _navigationGeneration ||
+        selection != _selectionGeneration ||
         !_browserCommandsReady) {
       return;
     }
@@ -1525,6 +1567,13 @@ class _FilesPageState extends State<FilesPage> {
       return;
     }
     switch (id) {
+      case 'select-all': _selectAllVisible();
+      case 'clear-selection':
+        _listingFocus.requestFocus();
+        _clearSelection(exit: false);
+      case 'selection-details':
+        _listingFocus.requestFocus();
+        _selectionDetails();
       case 'refresh': _refresh();
       case 'filter': _folderFilterFocus.requestFocus();
       case 'search': _openAccountSearch();
@@ -1542,11 +1591,21 @@ class _FilesPageState extends State<FilesPage> {
     }
   }
 
-  Map<ShortcutActivator, Intent> get _browserKeys => {
+  Map<ShortcutActivator, Intent> get _browserKeys {
+    final admitListing = _listingKeyAdmission;
+    return {
     BrowserKeyActivator(LogicalKeyboardKey.escape,
-      admit: () => _browserCommandsReady && _detailsPane != null):
+      admit: () => _browserCommandsReady && _detailsPane != null && _admitBrowserKey):
       const BrowserCommandIntent('close-details'),
+    BrowserKeyActivator(LogicalKeyboardKey.escape,
+      admit: () => admitListing() && _selectedFiles.isNotEmpty):
+      const BrowserCommandIntent('clear-selection'),
+    BrowserKeyActivator(LogicalKeyboardKey.enter, alt: true,
+      admit: () => admitListing() && _selectedFiles.length == 1):
+      const BrowserCommandIntent('selection-details'),
     for (final meta in [false, true]) ...{
+      BrowserKeyActivator(LogicalKeyboardKey.keyA, control: !meta, meta: meta,
+        admit: admitListing): const BrowserCommandIntent('select-all'),
       BrowserKeyActivator(LogicalKeyboardKey.keyK, control: !meta, meta: meta,
         admit: () => _admitBrowserKey): const BrowserCommandIntent('commands'),
       BrowserKeyActivator(LogicalKeyboardKey.slash, control: !meta, meta: meta,
@@ -1564,7 +1623,8 @@ class _FilesPageState extends State<FilesPage> {
       const BrowserCommandIntent('back'),
     BrowserKeyActivator(LogicalKeyboardKey.arrowRight, alt: true, admit: () => _admitBrowserKey):
       const BrowserCommandIntent('forward'),
-  };
+    };
+  }
 
   late final SyncController _sync;
   late final ActivityLog _activity = widget.activity ??
@@ -1752,6 +1812,7 @@ class _FilesPageState extends State<FilesPage> {
     }
     _folderFilterFocus.dispose();
     _browserFocus.dispose();
+    _listingFocus.dispose();
     // Home can be replaced beneath a dialog (for example on sign-out). Wait
     // until the navigator's current build/disposal lock has been released.
     final details = _detailsRoute;
@@ -3378,6 +3439,7 @@ class _FilesPageState extends State<FilesPage> {
         _browserSort, _browserDescending, _search);
     final space = _currentSpace;
     final spaceNotice = staleSpaceWriteNotice(space);
+    final admitListing = _listingKeyAdmission;
     return Shortcuts(
       shortcuts: _browserKeys,
       child: Actions(
@@ -3386,6 +3448,8 @@ class _FilesPageState extends State<FilesPage> {
             onInvoke: (intent) {
               if (intent.id == 'close-details') {
                 if (_browserCommandsReady && _detailsPane != null) _dismissDetails();
+              } else if (_isListingCommand(intent.id)) {
+                if (admitListing()) _runBrowserCommand(intent.id);
               } else if (_admitBrowserKey) {
                 _runBrowserCommand(intent.id);
               }
@@ -3463,7 +3527,11 @@ class _FilesPageState extends State<FilesPage> {
           ),
         ),
       ),
-      body: _backScope(_detailsLayout(Column(
+      body: _backScope(_detailsLayout(Focus(focusNode: _listingFocus,
+        skipTraversal: true, child: Listener(
+        onPointerDown: (_) {
+          if (!_listingFocus.hasFocus) _listingFocus.requestFocus();
+        }, child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (space != null && spaceNotice != null)
@@ -3529,7 +3597,15 @@ class _FilesPageState extends State<FilesPage> {
                               icon: Icons.search_off, title: 'No matching files',
                               message: 'Try a different folder filter or clear it to see all items.',
                               actions: [FilledButton(
-                                onPressed: () => setState(() { _search = ''; _folderFilter.clear(); }),
+                                onPressed: () {
+                                  _dismissDetails();
+                                  setState(() {
+                                    ++_selectionGeneration;
+                                    _selectedFiles.clear();
+                                    _search = '';
+                                    _folderFilter.clear();
+                                  });
+                                },
                                 style: FilledButton.styleFrom(minimumSize: const Size(48, 48)),
                                 child: const Text('Clear filter'))],
                             ))
@@ -3552,7 +3628,7 @@ class _FilesPageState extends State<FilesPage> {
               ),
           ),
         ],
-      ))),
+      ))))),
       floatingActionButton: FloatingActionButton(
         onPressed: () => showModalBottomSheet<void>(
           context: context,

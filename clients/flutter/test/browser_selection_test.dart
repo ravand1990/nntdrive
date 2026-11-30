@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nntdrive/browser_commands.dart';
 import 'package:nntdrive/browser_file_details.dart';
 import 'package:nntdrive/browser_views.dart';
 import 'package:nntdrive/main.dart';
@@ -11,6 +12,7 @@ import 'package:nntdrive/native.dart';
 import 'package:nntdrive/session_operations.dart';
 import 'package:nntdrive/update_checks.dart';
 
+import 'browser_commands_test.dart' show chord;
 import 'browser_views_test.dart' show BrowserApi, BrowserSync, file;
 
 void main() {
@@ -57,6 +59,244 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('0 selected'), findsOneWidget);
   }
+
+  for (final meta in [false, true]) {
+    testWidgets('listing shortcuts select filtered items, details and clear (${meta ? 'Cmd' : 'Ctrl'})', (tester) async {
+      final (_, api, _) = await mount(tester, count: 100);
+      final calls = api.parents.length;
+      await select(tester);
+      await chord(tester, LogicalKeyboardKey.keyA, meta: meta);
+      await tester.pumpAndSettle();
+      expect(find.text('100 selected'), findsOneWidget);
+      expect(find.byType(BrowserFileTile).evaluate().length, lessThan(80));
+      await chord(tester, LogicalKeyboardKey.enter, alt: true);
+      await tester.pumpAndSettle();
+      expect(find.byType(BrowserFileDetails), findsNothing);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.text('0 selected'), findsOneWidget);
+      await tester.enterText(find.byType(TextField), '00001');
+      await tester.pumpAndSettle();
+      // Pointer entry into the listing transfers focus out of text editing.
+      await tester.tap(find.text('Entry 00001'));
+      await tester.pumpAndSettle();
+      await chord(tester, LogicalKeyboardKey.keyA, meta: meta);
+      await tester.pumpAndSettle();
+      expect(find.text('1 selected'), findsOneWidget);
+      await chord(tester, LogicalKeyboardKey.enter, alt: true);
+      await tester.pumpAndSettle();
+      expect(tester.widget<BrowserFileDetails>(find.byType(BrowserFileDetails)).file,
+          same(api.entries[1]));
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byType(BrowserFileDetails), findsNothing);
+      expect(find.text('1 selected'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.text('0 selected'), findsOneWidget);
+      expect(api.parents.length, calls, reason: 'No item open/list/download/write');
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('listing select-all enters mode and ignores repeats; palette shares safe commands', (tester) async {
+    final (_, api, _) = await mount(tester);
+    await tester.tap(find.text('Grid'));
+    await tester.pumpAndSettle();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.keyA);
+    await tester.pumpAndSettle();
+    expect(find.text('3 selected'), findsOneWidget);
+    await tester.tap(find.text('Entry 00001'));
+    await tester.pumpAndSettle();
+    expect(find.text('2 selected'), findsOneWidget);
+    await tester.sendKeyRepeatEvent(LogicalKeyboardKey.keyA);
+    await tester.pumpAndSettle();
+    expect(find.text('2 selected'), findsOneWidget);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.keyA);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Entry 00001'));
+    await tester.pumpAndSettle();
+    await chord(tester, LogicalKeyboardKey.keyK);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextField, 'Search commands'), 'selection details');
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(tester.widget<BrowserFileDetails>(find.byType(BrowserFileDetails)).file,
+        same(api.entries[1]));
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    await chord(tester, LogicalKeyboardKey.keyK);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextField, 'Search commands'), 'select all visible');
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(find.text('3 selected'), findsOneWidget);
+    await chord(tester, LogicalKeyboardKey.keyK);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextField, 'Search commands'), 'selection details');
+    await tester.pumpAndSettle();
+    expect(tester.widget<ListTile>(find.byKey(const ValueKey('command-selection-details'))).enabled, isFalse);
+    expect(find.textContaining('Select exactly one item'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    await chord(tester, LogicalKeyboardKey.keyK);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextField, 'Search commands'), 'clear selection');
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(find.text('0 selected'), findsOneWidget);
+  });
+
+  testWidgets('docked keyboard Details closes before Escape clears selection and navigation invalidates actions', (tester) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await mount(tester);
+    await select(tester);
+    await tester.tap(find.text('Entry 00001'));
+    await tester.pumpAndSettle();
+    final oldAction = tester.widgetList<Actions>(find.byType(Actions))
+        .map((a) => a.actions[BrowserCommandIntent]).whereType<CallbackAction<BrowserCommandIntent>>().single;
+    await chord(tester, LogicalKeyboardKey.enter, alt: true);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('browser-details-pane')), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byType(BrowserFileDetails), findsNothing);
+    expect(find.text('1 selected'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.text('0 selected'), findsOneWidget);
+    await tapLabel(tester, 'Exit selection');
+    await tester.tap(find.text('Entry 00000'));
+    await tester.pumpAndSettle();
+    const ActionDispatcher().invokeAction(oldAction, const BrowserCommandIntent('select-all'));
+    const ActionDispatcher().invokeAction(oldAction, const BrowserCommandIntent('selection-details'));
+    await tester.pumpAndSettle();
+    expect(find.byType(BrowserFileDetails), findsNothing);
+    expect(find.textContaining(' selected'), findsNothing);
+  });
+
+  testWidgets('Clear filter invalidates retained listing keys and actions', (tester) async {
+    await mount(tester);
+    await select(tester);
+    await tester.enterText(find.byType(TextField), 'no matching entry');
+    await tester.pumpAndSettle();
+    final action = tester.widgetList<Actions>(find.byType(Actions))
+        .map((a) => a.actions[BrowserCommandIntent]).whereType<CallbackAction<BrowserCommandIntent>>().single;
+    final keys = tester.widgetList<Shortcuts>(find.byType(Shortcuts))
+        .expand((s) => s.shortcuts.entries)
+        .where((e) => e.value is BrowserCommandIntent && (e.value as BrowserCommandIntent).id == 'select-all')
+        .toList();
+    await tester.tap(find.text('Clear filter'));
+    await tester.pumpAndSettle();
+    expect(keys.every((e) => !(e.key as BrowserKeyActivator).admit()), isTrue);
+    const ActionDispatcher().invokeAction(action, const BrowserCommandIntent('select-all'));
+    await tester.pumpAndSettle();
+    expect(find.text('0 selected'), findsOneWidget);
+    await chord(tester, LogicalKeyboardKey.keyA);
+    await tester.pumpAndSettle();
+    expect(find.text('3 selected'), findsOneWidget);
+  });
+
+  testWidgets('listing shortcuts reject editing, composition and non-listing focus', (tester) async {
+    await mount(tester);
+    await select(tester);
+    await tester.enterText(find.byType(TextField), 'Entry');
+    await chord(tester, LogicalKeyboardKey.keyA);
+    await tester.pumpAndSettle();
+    expect(find.text('0 selected'), findsOneWidget);
+    final editable = tester.widget<EditableText>(find.byType(EditableText));
+    expect(editable.controller.selection, const TextSelection(baseOffset: 0, extentOffset: 5));
+    editable.controller.value = const TextEditingValue(text: 'Entry',
+        selection: TextSelection.collapsed(offset: 5), composing: TextRange(start: 0, end: 5));
+    await chord(tester, LogicalKeyboardKey.enter, alt: true);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.text('0 selected'), findsOneWidget);
+    expect(find.byType(BrowserFileDetails), findsNothing);
+    editable.controller.clear();
+    await tester.pumpAndSettle();
+    // App bar focus must not admit item selection even outside editing.
+    final refresh = tester.element(find.byTooltip('Refresh'));
+    Focus.of(refresh).requestFocus();
+    await tester.pumpAndSettle();
+    await chord(tester, LogicalKeyboardKey.keyA);
+    await tester.pumpAndSettle();
+    expect(find.text('0 selected'), findsOneWidget);
+  });
+
+  testWidgets('listing shortcut callbacks reject stale filter/mode/refresh and modal/loading/error/close/disposal', (tester) async {
+    final (session, api, _) = await mount(tester);
+    await select(tester);
+    final action = tester.widgetList<Actions>(find.byType(Actions))
+        .map((a) => a.actions[BrowserCommandIntent]).whereType<CallbackAction<BrowserCommandIntent>>().single;
+    final staleKeys = tester.widgetList<Shortcuts>(find.byType(Shortcuts))
+        .expand((s) => s.shortcuts.entries)
+        .where((e) => e.value is BrowserCommandIntent && (e.value as BrowserCommandIntent).id == 'select-all')
+        .toList();
+    expect(staleKeys, isNotEmpty);
+    await tester.enterText(find.byType(TextField), 'Entry');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Entry 00001'));
+    await tester.pumpAndSettle();
+    expect(staleKeys.every((e) => !(e.key as BrowserKeyActivator).admit()), isTrue);
+    const ActionDispatcher().invokeAction(action, const BrowserCommandIntent('select-all'));
+    const ActionDispatcher().invokeAction(action, const BrowserCommandIntent('selection-details'));
+    await tester.pumpAndSettle();
+    expect(find.text('1 selected'), findsOneWidget, reason: 'Old filter action is rejected');
+    expect(find.byType(BrowserFileDetails), findsNothing);
+    await tapLabel(tester, 'Exit selection');
+    await select(tester);
+    const ActionDispatcher().invokeAction(action, const BrowserCommandIntent('select-all'));
+    await tester.pumpAndSettle();
+    expect(find.text('0 selected'), findsOneWidget, reason: 'Old mode action is rejected');
+    await tester.tap(find.byTooltip('New'));
+    await tester.pumpAndSettle();
+    await chord(tester, LogicalKeyboardKey.keyA);
+    const ActionDispatcher().invokeAction(action, const BrowserCommandIntent('select-all'));
+    await tester.pumpAndSettle();
+    Navigator.of(tester.element(find.byType(BottomSheet))).pop();
+    await tester.pumpAndSettle();
+    expect(find.text('0 selected'), findsOneWidget);
+    final gate = Completer<void>();
+    api.gate = gate.future;
+    final refreshing = tester.widget<RefreshIndicator>(find.byType(RefreshIndicator)).onRefresh();
+    await tester.pump();
+    await chord(tester, LogicalKeyboardKey.keyA);
+    const ActionDispatcher().invokeAction(action, const BrowserCommandIntent('select-all'));
+    api.fail = true;
+    gate.complete();
+    await refreshing;
+    await tester.pumpAndSettle();
+    await chord(tester, LogicalKeyboardKey.keyA);
+    expect(find.textContaining(' selected'), findsNothing);
+    api.fail = false;
+    api.gate = null;
+    await tester.tap(find.text('Retry'));
+    await tester.pumpAndSettle();
+    await select(tester);
+    const ActionDispatcher().invokeAction(action, const BrowserCommandIntent('select-all'));
+    await tester.pumpAndSettle();
+    expect(find.text('0 selected'), findsOneWidget, reason: 'Same reused models do not revive old actions');
+    await chord(tester, LogicalKeyboardKey.keyA);
+    await tester.pumpAndSettle();
+    expect(find.text('3 selected'), findsOneWidget);
+    session.search.close();
+    await tester.pumpAndSettle();
+    const ActionDispatcher().invokeAction(action, const BrowserCommandIntent('select-all'));
+    await chord(tester, LogicalKeyboardKey.keyA);
+    await tester.pumpAndSettle();
+    expect(find.textContaining(' selected'), findsNothing);
+    await tester.pumpWidget(const MaterialApp(home: SizedBox()));
+    const ActionDispatcher().invokeAction(action, const BrowserCommandIntent('select-all'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
 
   for (final mode in BrowserView.values) {
     testWidgets('production ${mode.name} selection is read-only, exact and filtered', (tester) async {
@@ -270,6 +510,18 @@ void main() {
     expect(find.text('1 selected'), findsOneWidget);
     expect(tester.getSize(find.byType(Checkbox).first).shortestSide,
         greaterThanOrEqualTo(48));
+    await chord(tester, LogicalKeyboardKey.enter, alt: true);
+    await tester.pumpAndSettle();
+    expect(find.byType(BrowserFileDetails), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.text('1 selected'), findsOneWidget);
+    await chord(tester, LogicalKeyboardKey.keyA, meta: true);
+    await tester.pumpAndSettle();
+    expect(find.text('3 selected'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.text('0 selected'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }
