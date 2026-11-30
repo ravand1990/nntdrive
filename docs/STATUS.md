@@ -1,6 +1,6 @@
 # Project status
 
-## Server-only identity archival (#234 bounded slice)
+## Identity archival (#234 bounded server/client slices)
 
 Migration 0010 and the bounded duplicate report expose `archived_at` and
 `archive_revision`; `POST /devices/<UUID>/set-archive` requires explicit fresh
@@ -9,7 +9,7 @@ serializes with root bootstrap under the established namespace/account gate and
 revalidates the actor on its transaction connection after waiting. It changes
 only presentation metadata and an opaque audit record, never authentication,
 same-key retirement, roots or encrypted history. See
-[the server contract and proposed client flow](DEVICE-ARCHIVE-DESIGN.md).
+[the server/client archive contract](DEVICE-ARCHIVE-DESIGN.md).
 
 The 19 focused disposable PostgreSQL device-privacy regressions pass, including
 six archive regressions and the populated migration extension. Archive coverage
@@ -25,9 +25,29 @@ run passes formatting, workspace check, Clippy (`-D warnings`) and all workspace
 tests: 244 passed, zero failed, one existing ignored test, no database skips
 (Rust 1.99.1 / PostgreSQL 16.15).
 
-Flutter archive confirmation and the archived section are **not implemented**;
-existing clients continue showing all identities and roots. This slice does not
-infer distinct-key installation identity, satisfy literal historical
+Flutter now implements explicit **Review archive / Review unarchive**, with fresh
+report/root observations, confirmation and exact archive/security/retirement/root
+read-back. A counted expandable archived section keeps current archived identities
+visible and unarchived retired children of archived canonicals separate. Missing
+old-server fields disable archive; malformed report/label observations fail closed,
+with security fallback independent. Ambiguity requires reload, never retry/undo.
+Labels stay in RAM; no roots are filtered or plaintext preferences added.
+
+Both implementation and independent parent runs of
+`bash scripts/dev-check.sh flutter` rebuilt the real release FFI, reported
+**No issues found**, and passed **1087 tests / five skips** (Flutter 3.47.9 /
+Dart 3.13.7). The parent run includes the strengthened distinct-key production
+fixture; targeted analysis and all 64 tests in the archive API/dialog plus
+FilesPage integration suites also pass. Focused native/loopback and widget/production FilesPage tests
+cover exact opaque bodies, explicit nulls, old/malformed reports, lost responses,
+unchanged security/root read-back, narrow 200% text, grouping precedence and
+session close/drain. Three independent sabotage runs fail as expected when
+archive capability, production archive action wiring, or read-back validation is
+disabled; all sabotages were restored before the canonical passing run. The SDK
+emits nonfatal tag-fetch permission/DNS warnings inside the pinned container.
+No backend changes or new backend test run accompany this client slice.
+
+This does not infer distinct-key installation identity, satisfy literal historical
 one-row-per-install acceptance, or authorize production cleanup. Installed
 acceptance remains #237 and #234 stays open.
 

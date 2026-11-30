@@ -20,6 +20,8 @@ class SessionOperations {
     }
   }
 
+  bool isClosing(int handle) => _closing.contains(handle);
+
   Future<void> drain(int handle) async {
     _closing.add(handle); // Synchronous admission stop, before the first await.
     await Future.wait(_active[handle]?.toList() ?? <Future<void>>[]);

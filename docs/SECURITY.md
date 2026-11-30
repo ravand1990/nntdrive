@@ -125,7 +125,7 @@ after retirement. Already admitted ordinary requests are not forcibly cancelled;
 SSE retains its documented bounded revalidation lease. This does not rotate the
 AMK, retract already downloaded data, or authorize cleanup on old backend replicas.
 
-## Presentation-only device archive (#234 server slice)
+## Presentation-only device archive (#234 bounded slices)
 
 The bounded duplicate report exposes independent `archived_at`/`archive_revision`
 metadata. The set-archive operation validates fresh archive, repair, last-seen and
@@ -136,8 +136,12 @@ gate, including invalidations while waiting. Tenant scope and the current-device
 archive exclusion apply; a device-less owner credential has no inferred active
 installation. An archive is not a security action: it does not revoke/restore
 tokens, alter enrollment, bypass same-key retirement, hide roots or change data.
-Login does not implicitly unarchive. The client archive action/section remains
-unimplemented; see [server contract and proposed UI](DEVICE-ARCHIVE-DESIGN.md).
+Login does not implicitly unarchive. Flutter now requires fresh observations and
+explicit confirmation, then verifies exact archive state/revision and unchanged
+security/retirement/root metadata. Old/malformed reports fail closed for archive;
+security fallback remains independent. Labels stay in session RAM, roots are not
+filtered, and ambiguity requires reload without retry/undo. See the
+[bounded archive contract](DEVICE-ARCHIVE-DESIGN.md); installed acceptance is #237.
 
 ## Live event-stream authorization
 

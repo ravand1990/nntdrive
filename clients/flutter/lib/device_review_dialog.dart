@@ -75,6 +75,11 @@ class _DeviceReviewDialogState extends State<DeviceReviewDialog> {
   bool _busy = true;
   bool _fresh = false;
   int _generation = 0;
+  bool _expandedArchives = false;
+  bool _archiveConfirming = false;
+  bool get _sessionOpen => !widget.operations.isClosing(widget.handle);
+  bool _active(int generation) =>
+      mounted && generation == _generation && _sessionOpen;
   final Set<String> _expandedRetirements = {};
 
   @override
@@ -90,13 +95,13 @@ class _DeviceReviewDialogState extends State<DeviceReviewDialog> {
   }
 
   Future<void> _read(int generation) async {
-    if (!mounted || generation != _generation) return;
+    if (!_active(generation)) return;
     final devices = await widget.api.duplicateDeviceReport(
       shouldContinue: () => mounted && generation == _generation,
     );
-    if (!mounted || generation != _generation) return;
+    if (!_active(generation)) return;
     final roots = await widget.loadRoots();
-    if (!mounted || generation != _generation) return;
+    if (!_active(generation)) return;
     _devices = devices;
     _roots = roots;
     _fresh = true;
@@ -128,19 +133,20 @@ class _DeviceReviewDialogState extends State<DeviceReviewDialog> {
       _securityFresh = false;
       _securityPage = 0;
       _expandedRetirements.clear();
+      _expandedArchives = false;
     });
     try {
       await widget.operations.run(widget.handle, () async {
         try {
           await _read(generation);
         } catch (_) {
-          if (!mounted || generation != _generation) return;
+          if (!_active(generation)) return;
           _devices = [];
           _roots = [];
           _notice =
-              'Duplicate repair unavailable. Security-only listing; no retirement or restoration is enabled. Upgrade all backend replicas or repair unreadable labels before duplicate review.';
+              'Duplicate repair unavailable. Security-only listing; no retirement, restoration or archive action is enabled. Upgrade all backend replicas or repair unreadable labels before duplicate review.';
           final devices = await widget.api.devices();
-          if (!mounted || generation != _generation) return;
+          if (!_active(generation)) return;
           _securityDevices = devices;
           _securityFresh = true;
         }
@@ -182,9 +188,9 @@ class _DeviceReviewDialogState extends State<DeviceReviewDialog> {
           canonical,
           restore: target.retired,
         );
-        if (!mounted || generation != _generation) return;
+        if (!_active(generation)) return;
         await _read(generation);
-        if (!mounted || generation != _generation) return;
+        if (!_active(generation)) return;
         final observed = _devices.where((d) => d.id == target.id).firstOrNull;
         final observedCanonical = _devices
             .where((d) => d.id == canonical.id)
@@ -223,6 +229,110 @@ class _DeviceReviewDialogState extends State<DeviceReviewDialog> {
       }
     } finally {
       if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  // A missing root is an explicit observation; aliases/unreadable roots are not.
+  AccountRoot? _archiveRoot(DeviceRepairInfo d) {
+    final matches = _roots.where((r) => r.deviceId == d.id).toList();
+    if (d.nodeId == null) {
+      if (matches.isNotEmpty) throw StateError('Unexpected root');
+      return null;
+    }
+    if (matches.length != 1) throw StateError('Ambiguous root');
+    final root = matches.single;
+    final mapped = retainedSpaceMapping(_roots, OpenRetainedSpace(
+      deviceId: d.id, rootId: root.rootId, nodeId: d.nodeId!,
+    ));
+    if (mapped == null || !(mapped.deviceName?.trim().isNotEmpty ?? false) ||
+        mapped.deviceRevoked != d.revoked ||
+        mapped.deviceRetired != d.retired || mapped.deviceRetiredTo != d.retiredTo) {
+      throw StateError('Unsafe root');
+    }
+    return root;
+  }
+
+  Future<void> _reviewArchive(String id, int sourceGeneration) async {
+    if (!_active(sourceGeneration) || _busy || !_fresh) return;
+    final generation = ++_generation;
+    setState(() {
+      _busy = true;
+      _fresh = false;
+      _target = null;
+      _notice = null;
+    });
+    try {
+      // Refresh before asking: confirmation describes precisely these guards.
+      await widget.operations.run(widget.handle, () => _read(generation));
+      if (!mounted || !_active(generation)) return;
+      final target = _devices.where((d) => d.id == id).single;
+      if (!target.canSetArchive || !_devices.every((d) => d.archiveSupported)) {
+        throw StateError('Unsupported archive');
+      }
+      final priorRoot = _archiveRoot(target);
+      final desired = !target.archived;
+      setState(() => _archiveConfirming = true);
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(desired ? 'Archive identity?' : 'Unarchive identity?'),
+          content: SingleChildScrollView(child: Text(
+            'ID: ${target.id}\n${priorRoot == null ? 'No retained space' : accountRootLabel(priorRoot)}\n'
+            'Platform: ${target.platform}\nLast seen observation: ${target.lastSeenAt ?? 'unknown'}\n'
+            'Security: ${target.revoked ? 'REVOKED' : 'not revoked'}\n'
+            'Retired to: ${target.retiredTo ?? 'none'}\n'
+            'Retained node: ${target.nodeId ?? 'none'}\n'
+            'Archive revision: ${target.archiveRevision} · repair revision: ${target.revision}\n\n'
+            'This only ${desired ? 'moves this identity to' : 'removes this identity from'} an archived section in Manage devices. '
+            'It does not change whether this identity may sign in or sync; existing retirement and security restrictions remain in force. '
+            'No files are moved or deleted. Use Security revoke for a lost or compromised device. '
+            'Last seen is not proof of inactivity or physical installation identity. '
+            '${_devices.any((d) => d.current) ? 'The credential’s current identity cannot be archived.' : 'This credential has no reported current device; no active installation exclusion can be inferred.'}',
+          )),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(context, true),
+              child: Text(desired ? 'Confirm archive' : 'Confirm unarchive')),
+          ],
+        ),
+      );
+      if (!_active(generation) || confirmed != true) return;
+      setState(() { _busy = true; _fresh = false; _archiveConfirming = false; });
+      await widget.operations.run(widget.handle, () async {
+        widget.onRepairAttempt?.call();
+        final ack = await widget.api.setDeviceArchive(target, archived: desired);
+        if (!_active(generation)) return;
+        await _read(generation);
+        if (!_active(generation)) return;
+        final observed = _devices.where((d) => d.id == id).single;
+        final root = _archiveRoot(observed);
+        if (ack.deviceId != id || observed.archiveRevision != target.archiveRevision! + 1 ||
+            observed.archiveRevision != ack.revision || observed.archivedAt != ack.archivedAt ||
+            observed.archived != desired || observed.revision != target.revision ||
+            observed.nodeId != target.nodeId || observed.publicKey != target.publicKey ||
+            observed.validPublicKey != target.validPublicKey || observed.current != target.current ||
+            observed.platform != target.platform || observed.createdAt != target.createdAt ||
+            observed.lastSeenAt != target.lastSeenAt || observed.revokedAt != target.revokedAt ||
+            observed.retiredAt != target.retiredAt || observed.retiredTo != target.retiredTo ||
+            root?.rootId != priorRoot?.rootId || root?.kind != priorRoot?.kind ||
+            root?.nodeId != priorRoot?.nodeId || root?.nameEnc != priorRoot?.nameEnc ||
+            root?.deviceRevoked != priorRoot?.deviceRevoked ||
+            root?.deviceRetired != priorRoot?.deviceRetired ||
+            root?.deviceRetiredTo != priorRoot?.deviceRetiredTo ||
+            root?.deviceRetiredAt != priorRoot?.deviceRetiredAt) {
+          throw StateError('Archive read-back mismatch');
+        }
+      });
+      if (_active(generation)) {
+        _notice = 'Verified ${desired ? 'archived' : 'unarchived'} identity $id and unchanged security, retirement and retained-root metadata. No files moved; this is not a content/history audit.';
+      }
+    } catch (_) {
+      if (_active(generation)) {
+        _fresh = false;
+        _notice = 'Archive outcome unconfirmed. Reload report and inspect the exact identity before another explicit decision. No automatic retry or undo was made.';
+      }
+    } finally {
+      if (_active(generation)) setState(() { _busy = false; _archiveConfirming = false; });
     }
   }
 
@@ -336,10 +446,13 @@ class _DeviceReviewDialogState extends State<DeviceReviewDialog> {
     final grouped = <String>{};
     for (final d in _devices) {
       final canonical = byId[d.retiredTo];
-      if (d.retired &&
+      if (!d.archived &&
+          d.retired &&
+          !d.current &&
           !d.revoked &&
           !referenced.contains(d.id) &&
           canonical != null &&
+          !canonical.archived &&
           canonical.live &&
           canonical.id != d.id) {
         groups.putIfAbsent(canonical.id, () => []).add(d);
@@ -349,7 +462,7 @@ class _DeviceReviewDialogState extends State<DeviceReviewDialog> {
     final generation = _generation;
     return [
       for (final d in _devices)
-        if (!grouped.contains(d.id)) ...[
+        if (!d.archived && !grouped.contains(d.id)) ...[
           _device(
             d,
             linkNotice: d.retired
@@ -388,6 +501,16 @@ class _DeviceReviewDialogState extends State<DeviceReviewDialog> {
               ],
             ),
         ],
+      Text('Archived identities (${_devices.where((d) => d.archived).length}) · loaded report only'),
+      const Text('Counts describe loaded identities, not physical devices or an atomic account inventory. All roots remain in My files and destination pickers.'),
+      TextButton(
+        onPressed: !_busy && _sessionOpen ? () {
+          if (_active(generation)) setState(() => _expandedArchives = !_expandedArchives);
+        } : null,
+        child: Text(_expandedArchives ? 'Hide archived identities' : 'Show archived identities'),
+      ),
+      for (final d in _devices)
+        if (d.archived && (d.current || _expandedArchives)) _device(d),
     ];
   }
 
@@ -430,7 +553,7 @@ class _DeviceReviewDialogState extends State<DeviceReviewDialog> {
                   ? 'RETIRED'
                   : 'LIVE'}'
               '${d.revoked && d.retired ? ' · RETIRED' : ''}\nRevision: ${d.revision}\n'
-              'Created: ${d.createdAt}\nLast seen: ${d.lastSeenAt ?? 'unknown'}'
+              'Created: ${d.createdAt}\nArchive: ${d.archiveSupported ? (d.archived ? 'ARCHIVED · ${d.archivedAt}' : 'not archived') : 'unavailable on this server'} · revision ${d.archiveRevision ?? 'unknown'}\nLast seen: ${d.lastSeenAt ?? 'unknown'}'
               '${d.retiredTo == null ? '' : '\nRetired to: ${d.retiredTo}'}'
               '${root == null ? '\nNo retained space reported' : '\nRetained space: ${root.nodeId} · ${accountRootStatus(root)}'}',
             ),
@@ -459,6 +582,14 @@ class _DeviceReviewDialogState extends State<DeviceReviewDialog> {
                       : null,
                   child: const Text('Open retained space'),
                 ),
+                if (d.canSetArchive && _devices.every((d) => d.archiveSupported))
+                  TextButton(
+                    key: ValueKey('review-archive-${d.id}'),
+                    style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+                    onPressed: !_busy && _fresh && _sessionOpen
+                        ? () => _reviewArchive(d.id, generation) : null,
+                    child: Text(d.archived ? 'Review unarchive' : 'Review archive'),
+                  ),
                 if (!d.current && !d.revoked && candidates.isNotEmpty)
                   TextButton(
                     onPressed: !_busy && _fresh
@@ -591,7 +722,7 @@ class _DeviceReviewDialogState extends State<DeviceReviewDialog> {
               const Text(
                 'Retained spaces remain accessible from My files. Identical valid public keys are candidates, not physical-install proof. For distinct-key historical rows, open/decrypt retained spaces locally and inspect files/history. Only the owner can decide ordinary guarded file moves; never automatically merge or delete roots, files or preferences. For lost devices use separate security revocation and key rotation. Reports are paginated observations, not an atomic snapshot (limit 1,000 identities).',
               ),
-              if (_busy) const LinearProgressIndicator(),
+              if (_busy && !_archiveConfirming) const LinearProgressIndicator(),
               if (_notice != null)
                 Text(_notice!, key: const ValueKey('device-review-notice')),
               if (_target != null)

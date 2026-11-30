@@ -21,6 +21,8 @@ class _Api extends ApiClient {
   final _Operations operations;
   int reports = 0, rootReads = 0;
   bool retired = false, ambiguous = false, legacyOnly = false;
+  bool archiveSupport = false, archived = false;
+  int archiveRevision = 0, archiveWrites = 0;
   String? sealed;
   String? navigationChange, freshSealed, reportState;
   Completer<void>? rootWait;
@@ -140,7 +142,25 @@ class _Api extends ApiClient {
       row['same_key_count'] = 1;
       row['duplicate_candidate'] = false;
     }
-    return [DeviceRepairInfo.fromJson(row), device(canonicalId, current: true)];
+    final canonical = deviceRow(canonicalId, current: true);
+    if (archiveSupport) {
+      row['archive_revision'] = archiveRevision;
+      row['archived_at'] = archived ? '2026-01-03T00:00:00Z' : null;
+      canonical['archive_revision'] = 0;
+      canonical['archived_at'] = null;
+    }
+    return [DeviceRepairInfo.fromJson(row), DeviceRepairInfo.fromJson(canonical)];
+  }
+
+  @override
+  Future<DeviceArchiveResult> setDeviceArchive(DeviceRepairInfo target, {required bool archived}) async {
+    expect(operations.active, greaterThan(0));
+    expect(target.id, targetId);
+    expect(target.archiveRevision, archiveRevision);
+    archiveWrites++;
+    archiveRevision++;
+    this.archived = archived;
+    return DeviceArchiveResult(target.id, archived ? '2026-01-03T00:00:00Z' : null, archiveRevision);
   }
 
   @override
@@ -191,6 +211,60 @@ class _CountingPreferences extends InMemorySharedPreferencesStore {
 }
 
 void main() {
+  testWidgets('FilesPage Manage devices archive wiring preserves native labels and roots', (t) async {
+    SharedPreferences.setMockInitialValues({});
+    t.view.physicalSize = const Size(1440, 1100);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.resetPhysicalSize);
+    addTearDown(t.view.resetDevicePixelRatio);
+    final bridge = NativeBridge.instance;
+    final keys = await t.runAsync(() => bridge.generateAccountAsync('archive integration'));
+    final handle = bridge.unlock(jsonEncode(keys!['keyfile']), 'archive integration')['handle'] as int;
+    final operations = _Operations();
+    final api = _Api(operations)..archiveSupport = true
+      ..reportState = 'distinct'
+      ..sealed = bridge.sealName(handle, targetId, 'Private archive retained label');
+    final session = Session(server: api.baseUrl, token: 'fixture', handle: handle,
+      accountId: 'account', email: 'fixture@example.invalid', operations: operations);
+    final sync = SyncController(server: api.baseUrl, token: 'fixture', handle: handle, api: api,
+      rootsLoader: () async => const AccountRootsResult([]),
+      syncRunner: (_, _, _) async => {'uploaded': 0, 'downloaded': 0, 'conflicts': 0, 'errors': []});
+    addTearDown(() async {
+      await t.pumpWidget(const SizedBox());
+      session.search.close();
+      await operations.drain(handle);
+      sync.dispose();
+      bridge.lock(handle);
+    });
+    await t.pumpWidget(MaterialApp(home: FilesPage(session: session, sync: sync,
+      operations: operations, api: api,
+      updates: UpdateChecks(check: () async => null, prompt: (_) async => true),
+      themeMode: ThemeMode.light, onTheme: (_) {}, onSignOut: () {})));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Manage devices'));
+    await t.pumpAndSettle();
+    Future<void> tap(String text) async {
+      await t.ensureVisible(find.text(text));
+      await t.tap(find.text(text));
+      await t.pumpAndSettle();
+    }
+    expect(find.text('Review retirement'), findsNothing);
+    await tap('Review archive');
+    expect(find.textContaining('Private archive retained label'), findsWidgets);
+    await tap('Confirm archive');
+    expect(api.archiveWrites, 1);
+    expect(find.textContaining('Verified archived identity'), findsOneWidget);
+    await tap('Show archived identities');
+    await tap('Review unarchive');
+    await tap('Confirm unarchive');
+    expect(api.archiveWrites, 2);
+    expect(find.textContaining('Verified unarchived identity'), findsOneWidget);
+    expect(api.writes, 0);
+    expect(bridge.openName(handle, targetId, api.sealed!), 'Private archive retained label');
+    expect((await api.listRoots()).single.nodeId, targetId);
+    expect(t.takeException(), isNull);
+  });
+
   for (final mode in [
     'fresh',
     'loaded',

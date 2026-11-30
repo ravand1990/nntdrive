@@ -1,5 +1,34 @@
 # Client platforms
 
+## Presentation-only device archive (#234 bounded slice)
+
+**Manage devices → Review archive / Review unarchive** refreshes the bounded
+report and locally authenticated root labels, displays exact identity, activity,
+revisions and security/retirement state, then requires a separate confirmation.
+Cancel, Back and barrier dismissal send no write. Archive only changes this
+review's presentation; every root remains in My files, search and destination
+pickers. It is not lost-device revocation, retirement, physical-install inference
+or file cleanup. Device-less credentials have no inferred active-install exclusion.
+
+An expandable **Archived identities (N)** section counts loaded identities only;
+current archived identities remain visible and may be explicitly unarchived.
+Archive takes precedence over retirement nesting without hiding unarchived
+retired children of archived canonicals. Security and repair controls remain
+separate. Old servers missing archive fields cannot enable archive; partially
+present/malformed fields and unreadable root labels fail closed, with existing
+security-only fallback preserved. Success requires exact archive state/revision
+and unchanged target security/retirement/root/envelope metadata read-back.
+Ambiguous writes or mismatches require **Reload report**, never retry or undo;
+reload shows observed state without attributing it to a failed request.
+
+Reports remain ten 100-row pages/256 KiB per response/30-second requests. Decrypted
+labels stay in RAM; no new preference, plaintext storage or root filtering is
+added. Session close/disposal suppresses late publication and drains admitted
+work before key revocation. Native/loopback, production FilesPage and narrow
+200% text fixtures are automated evidence, not installed acceptance (#237).
+Historical distinct-key physical-install identity remains unresolved (#234).
+See [archive contract](DEVICE-ARCHIVE-DESIGN.md) and [repair](DEVICE-REPAIR.md).
+
 ## Listing-scoped browser selection (#219 bounded slice)
 
 **Select items** enters explicit selection mode in the current List/Grid view.
