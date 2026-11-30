@@ -188,7 +188,7 @@ only the bounded browser-level subset described below is implemented. Use
 | Focus folder filter | Ctrl+Shift+F | Ready browser only, outside text editing. |
 | Commands / shortcut help | Ctrl+K / Ctrl+/ | Same command registry and disabled reasons as visible controls. |
 | History / parent | Alt+Left, Alt+Right / Alt+Up | Back/Forward versus authenticated parent; no path-string resolution. |
-| Context menu | Shift+F10 | Focused item/selection; same actions as pointer menu. |
+| Context menu | Shift+F10 | Implemented for exactly one selected original item in the focused listing; same action sheet as pointer overflow, no direct mutation. |
 
 Respect IME composition, dialogs and editable fields; do not hijack native
 copy/paste/select-all while typing. Future macOS bindings are not a delivery
@@ -241,7 +241,13 @@ deliberately conservative filter/refresh clearing supersedes the proposed
 retain-surviving-IDs rule for this slice. Ordinary opening/actions remain outside
 mode. The read-only keyboard increment adds listing-focused Ctrl/Cmd+A and Escape
 plus Alt+Enter for single-selected Details, sharing the command palette/help and
-existing guarded adapters. Text editing/IME, other focus regions, modal/loading/
+existing guarded adapters. The next bounded increment adds Shift+F10 and palette
+**Item actions** for exactly one selected original model, reusing the real file/
+folder action sheet. Choosing a row remains explicit with current availability
+and existing preflight/confirmations. Dismissal restores listing focus; refresh,
+navigation/controller changes, close/disposal and retained obsolete choices cannot
+dispatch. The optional platform ContextMenu key remains unbound. Text editing/IME,
+other focus regions, modal/loading/
 error/closed views, repeats and obsolete generation callbacks are excluded.
 No batch operations, Ctrl-click/range/long-press selection, item-open or mutation
 shortcuts are delivered. Production native sealed-name

@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-/// Browser adapters, including read-only listing selection and Details.
-/// Mutations and item opening are deliberately not registered here.
+/// Browser adapters, including listing selection, Details and the shared item menu.
+/// Direct mutations and item opening are deliberately not registered here.
 class BrowserCommand {
   const BrowserCommand(
     this.id,
@@ -169,7 +169,8 @@ class _BrowserCommandPaletteState extends State<BrowserCommandPalette> {
                           'Shortcuts apply only in the ready, uncovered browser, outside text editing and IME composition. '
                           'Ctrl and Cmd variants are accepted for K, /, F, Shift+F and A. '
                           'Item shortcuts require focus in the folder listing: Ctrl/Cmd+A selects loaded filtered items, Escape closes Details before clearing selection, and Alt+Enter shows Details for exactly one selected item. '
-                          'Selection commands are unfinished: item open, rename, delete, move, copy and context-menu keys. '
+                          'Shift+F10 opens the existing item action menu for exactly one selected item; choosing an action remains explicit. '
+                          'Selection commands are unfinished: direct item open, rename, delete, move and copy shortcuts. '
                           'No destructive shortcut is registered.',
                         ),
                       ),

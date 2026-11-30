@@ -8,6 +8,7 @@ import 'package:nntdrive/browser_commands.dart';
 import 'package:nntdrive/browser_file_details.dart';
 import 'package:nntdrive/browser_views.dart';
 import 'package:nntdrive/main.dart';
+import 'package:nntdrive/item_actions.dart';
 import 'package:nntdrive/native.dart';
 import 'package:nntdrive/session_operations.dart';
 import 'package:nntdrive/update_checks.dart';
@@ -59,6 +60,249 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('0 selected'), findsOneWidget);
   }
+
+  Future<void> contextKey(WidgetTester tester) async {
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.f10);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('item context keyboard and palette reuse real actions and restore listing focus', (tester) async {
+    final (_, api, _) = await mount(tester);
+    final calls = api.parents.length;
+    await select(tester);
+    await tester.tap(find.text('Entry 00000'));
+    await tester.pumpAndSettle();
+    await contextKey(tester);
+    final folder = tester.widget<ItemActionsSheet>(find.byType(ItemActionsSheet));
+    final sheetContext = tester.element(find.byType(ItemActionsSheet));
+    final route = ModalRoute.of(sheetContext)! as ModalBottomSheetRoute<void>;
+    final localizations = MaterialLocalizations.of(sheetContext);
+    expect(route.barrierLabel, localizations.scrimLabel);
+    expect(route.barrierOnTapHint, localizations.scrimOnTapHint(localizations.bottomSheetLabel));
+    expect(folder.title, 'Entry 00000');
+    expect(folder.specs.map((s) => s.kind), contains(ItemActionKind.open));
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.text('1 selected'), findsOneWidget);
+    // Escape after dismissal proves focus was returned to the listing.
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.text('0 selected'), findsOneWidget);
+    await tester.tap(find.text('Entry 00001'));
+    await tester.pumpAndSettle();
+    await chord(tester, LogicalKeyboardKey.keyK);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextField, 'Search commands'), 'Item actions');
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    final sheet = tester.widget<ItemActionsSheet>(find.byType(ItemActionsSheet));
+    expect(sheet.title, 'Entry 00001');
+    expect(sheet.specs.map((s) => s.kind), contains(ItemActionKind.preview));
+    expect(sheet.specs.map((s) => s.kind), isNot(contains(ItemActionKind.open)));
+    // Explicit choice still enters the existing guarded rename dialog, not inline mutation.
+    await tapLabel(tester, 'Rename file');
+    expect(find.widgetWithText(AlertDialog, 'Rename file'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(api.parents.length, calls, reason: 'Opening/dismissing menus and cancelling rename performs no listing or write');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('item context rejects empty/multiple selection, editing, IME, non-listing focus and modal', (tester) async {
+    await mount(tester);
+    await select(tester);
+    await contextKey(tester);
+    expect(find.byType(ItemActionsSheet), findsNothing);
+    await chord(tester, LogicalKeyboardKey.keyK);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextField, 'Search commands'), 'Item actions');
+    await tester.pumpAndSettle();
+    expect(tester.widget<ListTile>(find.byKey(const ValueKey('command-selection-actions'))).enabled, isFalse);
+    expect(find.textContaining('Select exactly one item'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Entry 00001'));
+    await tester.tap(find.text('Entry 00002'));
+    await tester.pumpAndSettle();
+    await contextKey(tester);
+    expect(find.byType(ItemActionsSheet), findsNothing);
+    await chord(tester, LogicalKeyboardKey.keyK);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextField, 'Search commands'), 'Item actions');
+    await tester.pumpAndSettle();
+    expect(tester.widget<ListTile>(find.byKey(const ValueKey('command-selection-actions'))).enabled, isFalse);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Entry 00002'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(TextField));
+    await contextKey(tester);
+    expect(find.byType(ItemActionsSheet), findsNothing);
+    final editable = tester.widget<EditableText>(find.byType(EditableText));
+    editable.controller.value = const TextEditingValue(text: 'Entry',
+        selection: TextSelection.collapsed(offset: 5), composing: TextRange(start: 0, end: 5));
+    await contextKey(tester);
+    expect(find.byType(ItemActionsSheet), findsNothing);
+    Focus.of(tester.element(find.byTooltip('Refresh'))).requestFocus();
+    await tester.pumpAndSettle();
+    await contextKey(tester);
+    expect(find.byType(ItemActionsSheet), findsNothing);
+    await tester.tap(find.text('Entry 00001'));
+    await tester.tap(find.text('Entry 00001'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('New'));
+    await tester.pumpAndSettle();
+    await contextKey(tester);
+    expect(find.byType(ItemActionsSheet), findsNothing);
+    Navigator.of(tester.element(find.byType(BottomSheet))).pop();
+    await tester.pumpAndSettle();
+    await chord(tester, LogicalKeyboardKey.slash);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('command-selection-actions')), findsOneWidget);
+    expect(find.text('Shift+F10'), findsOneWidget);
+  });
+
+  testWidgets('item context retained actions and sheet choices reject refresh/error/close/disposal', (tester) async {
+    final (session, api, _) = await mount(tester);
+    await select(tester);
+    await tester.tap(find.text('Entry 00000'));
+    await tester.pumpAndSettle();
+    final action = tester.widgetList<Actions>(find.byType(Actions))
+        .map((a) => a.actions[BrowserCommandIntent]).whereType<CallbackAction<BrowserCommandIntent>>().single;
+    await contextKey(tester);
+    final sheet = tester.widget<ItemActionsSheet>(find.byType(ItemActionsSheet));
+    final gate = Completer<void>();
+    api.gate = gate.future;
+    final refreshing = tester.widget<RefreshIndicator>(find.byType(RefreshIndicator)).onRefresh();
+    await tester.pump();
+    sheet.onSelected(ItemActionKind.open);
+    const ActionDispatcher().invokeAction(action, const BrowserCommandIntent('selection-actions'));
+    await contextKey(tester);
+    expect(find.byType(ItemActionsSheet), findsNothing);
+    api.fail = true;
+    gate.complete();
+    await refreshing;
+    await tester.pumpAndSettle();
+    await contextKey(tester);
+    expect(find.byType(ItemActionsSheet), findsNothing);
+    api.gate = null;
+    api.fail = false;
+    await tester.tap(find.text('Retry'));
+    await tester.pumpAndSettle();
+    await select(tester);
+    await tester.tap(find.text('Entry 00000'));
+    await tester.pumpAndSettle();
+    sheet.onSelected(ItemActionKind.open);
+    const ActionDispatcher().invokeAction(action, const BrowserCommandIntent('selection-actions'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ItemActionsSheet), findsNothing, reason: 'Reused models do not revive old listing actions');
+    await contextKey(tester);
+    final closingSheet = tester.widget<ItemActionsSheet>(find.byType(ItemActionsSheet));
+    session.search.close();
+    await tester.pumpAndSettle();
+    closingSheet.onSelected(ItemActionKind.open);
+    await contextKey(tester);
+    expect(find.byType(ItemActionsSheet), findsNothing);
+    await tester.pumpWidget(const MaterialApp(home: SizedBox()));
+    closingSheet.onSelected(ItemActionKind.open);
+    const ActionDispatcher().invokeAction(action, const BrowserCommandIntent('selection-actions'));
+    await tester.pumpAndSettle();
+    expect(api.parents.where((p) => p != null), isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('item context removes open menu on page replacement and rejects retained choices', (tester) async {
+    final (_, api, _) = await mount(tester);
+    await select(tester);
+    await tester.tap(find.text('Entry 00000'));
+    await tester.pumpAndSettle();
+    await contextKey(tester);
+    final sheet = tester.widget<ItemActionsSheet>(find.byType(ItemActionsSheet));
+    await tester.pumpWidget(const MaterialApp(home: SizedBox()));
+    await tester.pumpAndSettle();
+    expect(find.byType(ItemActionsSheet), findsNothing);
+    sheet.onSelected(ItemActionKind.open);
+    await tester.pumpAndSettle();
+    expect(api.parents.where((p) => p != null), isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('item context rejects obsolete filter/mode/navigation and palette callbacks', (tester) async {
+    await mount(tester);
+    await select(tester);
+    await tester.tap(find.text('Entry 00000'));
+    await tester.pumpAndSettle();
+    final action = tester.widgetList<Actions>(find.byType(Actions))
+        .map((a) => a.actions[BrowserCommandIntent]).whereType<CallbackAction<BrowserCommandIntent>>().single;
+    final keys = tester.widgetList<Shortcuts>(find.byType(Shortcuts))
+        .expand((s) => s.shortcuts.entries)
+        .where((e) => e.value is BrowserCommandIntent && (e.value as BrowserCommandIntent).id == 'selection-actions').toList();
+    expect(keys, hasLength(1));
+    await tester.enterText(find.byType(TextField), 'Entry');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Entry 00000'));
+    await tester.pumpAndSettle();
+    expect(keys.every((e) => !(e.key as BrowserKeyActivator).admit()), isTrue);
+    const ActionDispatcher().invokeAction(action, const BrowserCommandIntent('selection-actions'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ItemActionsSheet), findsNothing);
+    await tapLabel(tester, 'Exit selection');
+    await select(tester);
+    await tester.tap(find.text('Entry 00000'));
+    await tester.pumpAndSettle();
+    const ActionDispatcher().invokeAction(action, const BrowserCommandIntent('selection-actions'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ItemActionsSheet), findsNothing);
+    await chord(tester, LogicalKeyboardKey.keyK);
+    await tester.pumpAndSettle();
+    final palette = tester.widget<BrowserCommandPalette>(find.byType(BrowserCommandPalette));
+    expect(palette.commands.singleWhere((c) => c.id == 'selection-actions').disabledReason, isNull);
+    final refresh = tester.widget<RefreshIndicator>(find.byType(RefreshIndicator)).onRefresh();
+    await tester.pumpAndSettle();
+    await refresh;
+    expect(find.byType(BrowserCommandPalette), findsNothing);
+    const ActionDispatcher().invokeAction(action, const BrowserCommandIntent('selection-actions'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ItemActionsSheet), findsNothing);
+    await tester.tap(find.text('Entry 00000'));
+    await tester.pumpAndSettle();
+    const ActionDispatcher().invokeAction(action, const BrowserCommandIntent('selection-actions'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ItemActionsSheet), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('item context grid menu scrolls at narrow enlarged text and dismisses without writes', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final (_, api, _) = await mount(tester);
+    await tapLabel(tester, 'Grid');
+    await tester.enterText(find.byType(TextField), '00001');
+    await tester.pumpAndSettle();
+    await select(tester);
+    await tester.tap(find.text('Entry 00001'));
+    await tester.pumpAndSettle();
+    await contextKey(tester);
+    expect(find.byType(ItemActionsSheet), findsOneWidget);
+    final delete = find.widgetWithText(ListTile, 'Delete file');
+    await tester.ensureVisible(delete);
+    await tester.pumpAndSettle();
+    expect(delete.hitTestable(), findsOneWidget);
+    expect(tester.getSize(delete).height, greaterThanOrEqualTo(48));
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.text('0 selected'), findsOneWidget);
+    expect(api.parents.where((p) => p != null), isEmpty);
+    expect(tester.takeException(), isNull);
+  });
 
   for (final meta in [false, true]) {
     testWidgets('listing shortcuts select filtered items, details and clear (${meta ? 'Cmd' : 'Ctrl'})', (tester) async {
