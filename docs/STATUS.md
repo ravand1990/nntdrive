@@ -1,5 +1,39 @@
 # Project status
 
+## Single-selected item action menu keyboard admission (#219 bounded slice)
+
+Listing-focused **Shift+F10** and palette **Item actions** now open the existing
+real file/folder action sheet for exactly one original selected listing model.
+Shortcut help lists the same binding and disabled reason. Opening does not run an
+operation; choosing a row explicitly uses the existing action/confirmation path.
+No batch mutation or direct open/rename/delete/move/copy key was added. Text editing/
+IME, other focus regions, modal/covered routes, loading/error/closed/disposed views,
+repeats and obsolete listing/navigation/filter/mode callbacks remain excluded.
+The shared sheet also checks original model identity, its current route and current
+action availability before dispatch, and dismisses on refresh/navigation/controller/
+session invalidation or page replacement. Ordinary dismissal returns listing focus.
+
+Pinned `bash scripts/dev-check.sh flutter-exec bash -lc 'flutter analyze --no-pub &&
+flutter test --no-pub test/browser_selection_test.dart test/browser_commands_test.dart
+test/browser_file_details_test.dart test/browser_navigation_test.dart
+test/browser_listing_states_test.dart test/browser_history_test.dart
+test/browser_views_test.dart test/item_actions_test.dart test/file_rename_test.dart
+test/rename_dialog_test.dart'` passed **No issues found** and **102 tests**. Six new
+production FilesPage regressions use real native sealed names, including folder/
+file menus, keyboard/palette routing, existing rename cancellation, stale callbacks,
+focus restoration and a 390 dp / 200% text Grid menu. Original production failed
+the initial three regressions; independently disconnecting command dispatch failed
+four of the final six; dispatch was restored before the passing run. The first
+broader run exposed an offscreen lazy test target and an obsolete help-text finder;
+both were corrected without weakening admission or action guards. SDK tag-fetch DNS
+warnings are nonfatal. Parent independent canonical `bash scripts/dev-check.sh flutter`
+then passed the release FFI build, clean analysis and **1,100 tests / five skips**.
+Independent review found no blocker; its screen-reader barrier-hint parity finding
+was corrected with a production route assertion. Installed OS/accessibility/performance
+evidence was not run for this slice; installed acceptance remains #222. The optional platform
+ContextMenu key is not bound. Parent #219 remains open for direct item keys, inline
+rename, drag/drop, embedded shell and remaining visual/mobile stages.
+
 ## Read-only listing keyboard commands (#219 bounded slice)
 
 With focus in the folder listing or its controls, **Ctrl/Cmd+A** enters selection
@@ -23,7 +57,7 @@ disconnecting select-all dispatch, Details dispatch and the retained-action
 generation guard each caused the new production regressions to fail; all probes
 were restored before the passing canonical run. SDK tag-fetch permission/DNS
 warnings remain nonfatal. Installed keyboard/accessibility/performance acceptance
-remains #222; item-open/mutation/context-menu keys and broader #219 stages remain
+remains #222; direct item-open/mutation keys and broader #219 stages remain
 unfinished.
 
 ## Identity archival (#234 bounded server/client slices)

@@ -1420,6 +1420,15 @@ class _FilesPageState extends State<FilesPage> {
     if (identical(_listingFilesById[file.id], file)) _showDetails(file);
   }
 
+  void _selectionActions() {
+    if (!_browserCommandsReady || _selectedFiles.length != 1) return;
+    final file = _selectedFiles.values.single;
+    if (identical(_listingFilesById[file.id], file)) {
+      _listingFocus.requestFocus();
+      _itemActions(file, selected: true);
+    }
+  }
+
   // A retained shortcut/action must not be revived by reused transport models.
   bool Function() get _listingKeyAdmission {
     final generation = _refreshGeneration;
@@ -1431,7 +1440,8 @@ class _FilesPageState extends State<FilesPage> {
   }
 
   static bool _isListingCommand(String id) =>
-      id == 'select-all' || id == 'clear-selection' || id == 'selection-details';
+      id == 'select-all' || id == 'clear-selection' || id == 'selection-details' ||
+      id == 'selection-actions';
 
   Widget _selectionControls(List<RemoteFile> visible) {
     if (!_selectionMode) {
@@ -1497,6 +1507,8 @@ class _FilesPageState extends State<FilesPage> {
     BrowserCommand('clear-selection', 'Clear selection', binding: 'Escape',
         disabledReason: _selectedFiles.isEmpty ? 'No selected items' : null),
     BrowserCommand('selection-details', 'Selection details', binding: 'Alt+Enter',
+        disabledReason: _selectedFiles.length != 1 ? 'Select exactly one item' : null),
+    BrowserCommand('selection-actions', 'Item actions', binding: 'Shift+F10',
         disabledReason: _selectedFiles.length != 1 ? 'Select exactly one item' : null),
     const BrowserCommand('refresh', 'Refresh folder', binding: 'F5'),
     const BrowserCommand('filter', 'Focus folder filter', binding: 'Ctrl/Cmd+Shift+F'),
@@ -1574,6 +1586,7 @@ class _FilesPageState extends State<FilesPage> {
       case 'selection-details':
         _listingFocus.requestFocus();
         _selectionDetails();
+      case 'selection-actions': _selectionActions();
       case 'refresh': _refresh();
       case 'filter': _folderFilterFocus.requestFocus();
       case 'search': _openAccountSearch();
@@ -1603,6 +1616,9 @@ class _FilesPageState extends State<FilesPage> {
     BrowserKeyActivator(LogicalKeyboardKey.enter, alt: true,
       admit: () => admitListing() && _selectedFiles.length == 1):
       const BrowserCommandIntent('selection-details'),
+    BrowserKeyActivator(LogicalKeyboardKey.f10, shift: true,
+      admit: () => admitListing() && _selectedFiles.length == 1):
+      const BrowserCommandIntent('selection-actions'),
     for (final meta in [false, true]) ...{
       BrowserKeyActivator(LogicalKeyboardKey.keyA, control: !meta, meta: meta,
         admit: admitListing): const BrowserCommandIntent('select-all'),
@@ -1644,6 +1660,9 @@ class _FilesPageState extends State<FilesPage> {
     if (_detailsPane != null) setState(() => _detailsPane = null);
     // Both transient browser observations share refresh/navigation invalidation.
     _dismissCommands();
+    final actions = _itemActionsRoute;
+    _itemActionsRoute = null;
+    if (actions != null && actions.isActive) actions.navigator?.removeRoute(actions);
     final route = _detailsRoute;
     _detailsRoute = null;
     if (route != null && route.isActive) route.navigator?.removeRoute(route);
@@ -1808,6 +1827,13 @@ class _FilesPageState extends State<FilesPage> {
     if (commands != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (commands.isActive) commands.navigator?.removeRoute(commands);
+      });
+    }
+    final actions = _itemActionsRoute;
+    _itemActionsRoute = null;
+    if (actions != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (actions.isActive) actions.navigator?.removeRoute(actions);
       });
     }
     _folderFilterFocus.dispose();
@@ -2771,16 +2797,33 @@ class _FilesPageState extends State<FilesPage> {
   /// One menu for files and folders, used by the row overflow control and by
   /// tapping a file. Unavailable entries carry their reason instead of looking
   /// like a broken control.
-  void _itemActions(RemoteFile file) {
+  ModalBottomSheetRoute<void>? _itemActionsRoute;
+
+  void _itemActions(RemoteFile file, {bool selected = false}) {
+    if (!_browserCommandsReady || !identical(_listingFilesById[file.id], file)) return;
+    _dismissDetails();
+    final generation = _refreshGeneration;
+    final navigation = _navigationGeneration;
+    final selection = _selectionGeneration;
+    bool current() => mounted && !widget.session.search.closed && !_loading &&
+        !_resolvingLocation && _error == null && generation == _refreshGeneration &&
+        navigation == _navigationGeneration && selection == _selectionGeneration &&
+        identical(_listingFilesById[file.id], file) &&
+        (!selected || (_selectedFiles.length == 1 && identical(_selectedFiles[file.id], file)));
     // Pin state comes from the badge set the refresh already loaded, so opening
     // the menu never waits on the cache; the action itself re-checks the cache
     // before it removes or adds a copy.
     final pinned = !file.isDir &&
         _offlinePins.contains(_pinKey(file.id, file.currentVersion ?? ''));
-    showModalBottomSheet<void>(
-      context: context,
+    late final ModalBottomSheetRoute<void> route;
+    route = ModalBottomSheetRoute<void>(
       isScrollControlled: true,
       showDragHandle: true,
+      barrierLabel: MaterialLocalizations.of(context).scrimLabel,
+      barrierOnTapHint: MaterialLocalizations.of(context).scrimOnTapHint(
+        MaterialLocalizations.of(context).bottomSheetLabel),
+      modalBarrierColor: Theme.of(context).bottomSheetTheme.modalBarrierColor,
+      capturedThemes: InheritedTheme.capture(from: context, to: Navigator.of(context).context),
       builder: (sheetContext) => ItemActionsSheet(
         title: _name(file),
         details: file.isDir
@@ -2793,11 +2836,22 @@ class _FilesPageState extends State<FilesPage> {
           pinned: pinned,
         ),
         onSelected: (kind) {
+          if (!current() || !identical(_itemActionsRoute, route) || !route.isCurrent ||
+              !itemActionSpecs(isDir: file.isDir, favorite: file.favorite,
+                busy: _renaming, pinned: pinned).any((spec) => spec.kind == kind && spec.enabled)) {
+            return;
+          }
           Navigator.pop(sheetContext);
           _runItemAction(file, kind);
         },
       ),
     );
+    _itemActionsRoute = route;
+    Navigator.of(context).push(route).whenComplete(() {
+      if (!identical(_itemActionsRoute, route)) return;
+      _itemActionsRoute = null;
+      if (current() && _browserCommandsReady) _listingFocus.requestFocus();
+    });
   }
 
   Future<void> _runItemAction(RemoteFile file, ItemActionKind kind) async {

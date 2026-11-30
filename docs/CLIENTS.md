@@ -219,6 +219,7 @@ width-capped dialog scrolls, including its header/search on short windows.
 | Ctrl/Cmd+A | Select all loaded entries matching the current folder filter |
 | Escape | Dismiss Details first, otherwise clear selection while staying in mode |
 | Alt+Enter | Existing read-only Details for exactly one selected item |
+| Shift+F10 | Existing Item actions sheet for exactly one selected original item |
 
 The palette also delegates Global/Devices, Sync, Activity, Trash and
 Settings/account to the current production adapters. Devices retains the existing
@@ -231,7 +232,7 @@ invalidate an open palette; a result from an obsolete view cannot dispatch.
 Successful selection and Escape restore browser focus (filter selection focuses
 its field). A field's own select-all/delete/copy/paste behavior is not replaced.
 
-The three item shortcuts require focus within the folder listing or its controls,
+The item shortcuts require focus within the folder listing or its controls,
 not the app bar, navigation or folder-filter field. Pointer entry into the listing
 and **Select items** transfer focus there. Ctrl/Cmd+A enters selection mode if
 needed, including offscreen lazy items; it never selects hidden/account entries.
@@ -242,7 +243,18 @@ empty view or a selection other than exactly one, and returns focus to the listi
 when dispatching them. Old key/action callbacks and palette results reject obsolete
 refresh/navigation/filter/mode generations even when model objects are reused.
 
-Item open/rename/delete/move/copy/context-menu keys remain **unfinished**, not
+**Shift+F10** and palette **Item actions** open the same real file/folder action
+sheet as the ordinary item overflow. Exactly one selected original model is
+required; no selection or multiple selection explains **Select exactly one item**.
+Opening the menu performs no operation. Explicitly choosing a row retains existing
+action availability, guarded preflight and confirmation behavior. Escape, Back and
+barrier dismissal preserve selection and return focus to the listing. Refresh,
+navigation/controller changes, session close and page replacement dismiss it;
+retained choices reject obsolete generations, model identity, noncurrent routes
+and currently disabled actions. This is not a batch mutation or direct destructive
+shortcut. The platform ContextMenu key is not bound in this slice.
+
+Direct item open/rename/delete/move/copy keys remain **unfinished**, not
 disabled promises of implemented actions.
 Alt+Left/Right now follows listing history (below); Alt+Up is parent navigation,
 not visit history. No destructive browser shortcut is registered. Ctrl and Cmd
