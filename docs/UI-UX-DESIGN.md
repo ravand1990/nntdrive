@@ -182,7 +182,8 @@ only the bounded browser-level subset described below is implemented. Use
 | Open selected | Enter | Implemented for exactly one original selected listing item with listing-self focus: existing folder navigation or file action sheet, not implicit preview/download. Palette/help share availability. Focused controls keep their own Enter behavior. |
 | Rename selected | F2 | Implemented for exactly one original selected listing item with listing-self focus; existing guarded rename dialog, authenticated preflight and conditional write. Explicit palette action shares availability; not inline rename. |
 | Delete | Delete | Existing logical-delete confirmation; never permanent purge by shortcut. |
-| Move / Copy | Ctrl+Shift+M / Ctrl+Shift+C | Destination picker; Copy is an explicit operation, not plaintext clipboard export. |
+| Copy selected | Palette only (implemented) | Exactly one original selected file/folder; existing destination picker and separate guarded confirmation. No Ctrl/Cmd+C binding or OS clipboard export. |
+| Move / Copy shortcuts | Ctrl+Shift+M / Ctrl+Shift+C (proposed only) | Destination picker; Copy is an explicit operation, not plaintext clipboard export. |
 | Select all / clear | Ctrl+A / Escape | Focused file view only; Escape closes transient UI before clearing selection. |
 | Selection details | Alt+Enter | Exactly one selected original listing item; read-only existing Details, never content open/download. |
 | Search / refresh | Ctrl+F / F5 | Search opens account search; folder filtering stays explicitly labelled. |
@@ -262,6 +263,14 @@ local authenticated sibling/collision preflight and conditional ciphertext-only
 write. F2 requires listing-self focus; the palette action is explicit and shares
 count/busy availability and generation guards. Cancellation admits no preflight
 or write; no automatic or blind mutation retry is added. This is not inline rename.
+The next bounded increment adds palette-only **Copy selected** for exactly one
+original selected file/folder via the existing destination picker and separate
+Copy confirmation. It shares count/busy availability and listing/navigation/
+selection-generation, current-route and lifecycle guards; retained actions cannot
+revive an old selection. No immediate write or new mutation protocol is added.
+Ctrl/Cmd+C remains unbound, preserving native editing/IME and clipboard behavior:
+remote duplication is not clipboard export. Existing collision, bounded subtree
+and ambiguous-outcome/no-blind-retry semantics remain unchanged.
 No batch operations, Ctrl-click/range/long-press selection or Delete/Move/Copy
 shortcuts are delivered. Production native sealed-name
 fixtures exercise behavior and synthetic 10k lazy construction, not installed
