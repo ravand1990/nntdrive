@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nntdrive/update_handoff.dart';
 
+import 'fixtures/owned_windows_process.dart';
+
 void main() {
   test('PowerShell command encoding preserves literal Unicode UTF-16LE', () {
     expect(encodePowerShellCommand("A'😀雪"), 'QQAnAD3YAN7qlg==');
@@ -106,12 +108,14 @@ void main() {
       '-NoProfile',
       '-NonInteractive',
       '-Command',
-      windowsUpdateScript(
+      // The real restarted PE is a separate process, not part of the helper's
+      // completion marker. Retain/stop that exact child before root teardown.
+      withOwnedWindowsProcesses(windowsUpdateScript(
           stage: stage.path,
           install: install.path,
           state: state.path,
           parentPid: parent.pid,
-          showFailureDialog: false)
+          showFailureDialog: false))
     ]);
     final diagnostic = File('${state.path}/update.log');
     expect(result.exitCode, 0,

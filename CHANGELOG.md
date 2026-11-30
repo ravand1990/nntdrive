@@ -6,6 +6,10 @@ release workflow refuses to publish if the entry is missing.
 
 ## [Unreleased]
 
+### Bug fixes
+
+- Windows updater tests now retain and release only their own restarted processes before deleting disposable installs (#246), instead of assuming helper completion releases the running executable. A real PE regression covers image locks, successful and failed fixture bodies, and survival of an unrelated same-named process. Production updater behavior and installed acceptance (#28) are unchanged.
+
 ### Features
 
 - **Shift+F10** in the focused folder listing opens the existing file/folder action sheet for exactly one selected original item; **Item actions** in Commands and Shortcut help shares that availability (#219 bounded slice). Choosing an action remains explicit and uses existing guarded operations/confirmations, not a direct destructive shortcut or batch mutation. Menus reject obsolete listing/navigation/filter/mode state and close on refresh, session close or page disposal; ordinary dismissal restores listing focus. No protocol, crypto or persistence changes; platform ContextMenu-key support, remaining item keys/inline rename/drop/shell/visual/mobile work and installed acceptance (#222) remain open.

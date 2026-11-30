@@ -23,7 +23,16 @@ workflow, not proof of repository branch protection.
 | `Clients / build-android` | Rust libraries for arm64-v8a, armeabi-v7a and x86_64, release APK; Android JVM storage-path confinement tests; inspect all three packaged libraries for ELF headers before artifact upload. Debug signing remains. This is packaging coverage, NOT emulator/device runtime or E2E. |
 | `Clients / android-native-smoke` | KVM-required Ubuntu emulator (API 35, x86_64), reusing the release APK's actual Rust library: account/keyfile unlock, encrypted filename round-trip, wrong-password rejection, real path_provider and storage-access channels, permission-free private data/journal separation, denied shared-storage status and app-private file round-trip. Not backend sync, installed release APK launch, or full E2E. 40-minute job/5-minute boot limit, 2 cores/2 GiB RAM/2 GiB userdata. The job resolves packages with `flutter pub get --enforce-lockfile` and pre-builds the x86_64 debug APK *before* the emulator starts, so plugin Kotlin/dependency errors fail that step with their own logs instead of consuming the emulator window; up to three attempts absorb transient repository rejections, and Gradle retries artifact downloads with exponential backoff because Maven Central answers `429` to shared hosted-runner egress. The emulator step then only installs and runs `scripts/run-android-native-smoke.sh` (one line, because the action executes each `script` line in its own shell), which bounds the run at 10 minutes with a 30-second hard kill so a wait for the Dart VM service cannot consume the job budget. Device logcat is uploaded as `android-native-smoke-logs` when the step fails. The 25-minute cap was raised because job 135480966304 installed the APK at 10:02:24 and then idled until cancellation at 10:22:36, not because the test is slow. It reclaims only unused .NET on the disposable hosted runner; first boot failed because default userdata requested 7.4 GiB with only 6.1 GiB free, not because KVM was absent. |
 
-macOS client delivery is not covered. Windows/Linux updater replacement and
+macOS client delivery is not covered. Windows updater fixtures wrap the unchanged
+production helper with a test-only `Start-Process` owner: real launches return
+retained OS process handles, and bounded finally-cleanup releases each owned
+child before deleting its image/working directory. A compiled long-lived PE
+regression demonstrates the original image-lock deletion failure, then checks
+cleanup on success and injected failure without terminating an unrelated copy.
+No image-wide process killing or deletion retry is used. This is disposable
+fixture ownership, not installed updater acceptance (#246).
+
+Windows/Linux updater replacement and
 restart remain #28; installer/signing/clean-machine validation remains #11.
 Android add-folder/sync integration remains #17. The new integration_test smoke
 runs assertions inside an Android app process rather than relabeling a build
