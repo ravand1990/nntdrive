@@ -1,5 +1,32 @@
 # Project status
 
+## Single-selected Enter / Open command (#219 bounded slice)
+
+**Enter** with focus on the listing itself and palette/help **Open selected**
+reuse the production `_open` adapter for exactly one original selected model.
+Folders use existing authenticated navigation and session operation ownership;
+files show the existing guarded action sheet, not an automatic preview/download
+or external application. Focused toolbar/checkbox controls retain their own Enter
+activation. Editing/IME, modal/covered routes, loading/error/closed/disposed views,
+repeats and obsolete refresh/navigation/filter/mode callbacks remain excluded.
+Retained palette choices now reject unmounted/non-current routes before accessing
+context. No mutation, backend, crypto, transport or persistence changes.
+
+Six new real FilesPage/native sealed-name regressions cover keyboard/palette folder
+and file adapters, empty/multiple selection, focus/editing/IME/modal exclusion,
+repeat admission, stale palette/actions, refresh/error and close/disposal. Original
+production fails all six; independently disconnecting only Open command dispatch
+fails all four positive adapter cases. Restored affected checks pass clean analysis
+and **105 tests** through the pinned wrapper; after final help-text and independent
+filter/mode/close snapshot assertions, clean analysis and **33 targeted tests**
+passed again. Final canonical `bash scripts/dev-check.sh flutter` exited 0:
+release FFI build, **No issues found**, **1,106 tests / six skips** with Flutter
+3.47.9 / Dart 3.13.7. Worktree project containers/networks were removed. Nonfatal
+SDK tag-fetch DNS warnings remain. These are widget/native fixtures, not installed
+keyboard/accessibility/performance acceptance (#222). Rename/Delete/Move/Copy keys,
+inline rename/drop, embedded shell and broader visual/mobile work remain open;
+parent #219 is not complete.
+
 ## Windows updater fixture process ownership (#246)
 
 The disposable replacement fixture now retains the real restarted process handle

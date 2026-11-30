@@ -1429,6 +1429,19 @@ class _FilesPageState extends State<FilesPage> {
     }
   }
 
+  void _selectionOpen() {
+    if (!_browserCommandsReady || _selectedFiles.length != 1) return;
+    final file = _selectedFiles.values.single;
+    if (!identical(_listingFilesById[file.id], file)) return;
+    _listingFocus.requestFocus();
+    // Match ordinary row opening: folders navigate; files show the existing
+    // guarded action sheet, not an implicit download or external application.
+    _open(file);
+  }
+
+  // Enter belongs to the listing itself, not a focused toolbar/checkbox control.
+  bool get _admitSelectionOpen => _listingFocus.hasPrimaryFocus;
+
   // A retained shortcut/action must not be revived by reused transport models.
   bool Function() get _listingKeyAdmission {
     final generation = _refreshGeneration;
@@ -1441,7 +1454,7 @@ class _FilesPageState extends State<FilesPage> {
 
   static bool _isListingCommand(String id) =>
       id == 'select-all' || id == 'clear-selection' || id == 'selection-details' ||
-      id == 'selection-actions';
+      id == 'selection-actions' || id == 'selection-open';
 
   Widget _selectionControls(List<RemoteFile> visible) {
     if (!_selectionMode) {
@@ -1507,6 +1520,8 @@ class _FilesPageState extends State<FilesPage> {
     BrowserCommand('clear-selection', 'Clear selection', binding: 'Escape',
         disabledReason: _selectedFiles.isEmpty ? 'No selected items' : null),
     BrowserCommand('selection-details', 'Selection details', binding: 'Alt+Enter',
+        disabledReason: _selectedFiles.length != 1 ? 'Select exactly one item' : null),
+    BrowserCommand('selection-open', 'Open selected', binding: 'Enter',
         disabledReason: _selectedFiles.length != 1 ? 'Select exactly one item' : null),
     BrowserCommand('selection-actions', 'Item actions', binding: 'Shift+F10',
         disabledReason: _selectedFiles.length != 1 ? 'Select exactly one item' : null),
@@ -1587,6 +1602,7 @@ class _FilesPageState extends State<FilesPage> {
         _listingFocus.requestFocus();
         _selectionDetails();
       case 'selection-actions': _selectionActions();
+      case 'selection-open': _selectionOpen();
       case 'refresh': _refresh();
       case 'filter': _folderFilterFocus.requestFocus();
       case 'search': _openAccountSearch();
@@ -1613,6 +1629,9 @@ class _FilesPageState extends State<FilesPage> {
     BrowserKeyActivator(LogicalKeyboardKey.escape,
       admit: () => admitListing() && _selectedFiles.isNotEmpty):
       const BrowserCommandIntent('clear-selection'),
+    BrowserKeyActivator(LogicalKeyboardKey.enter,
+      admit: () => admitListing() && _admitSelectionOpen && _selectedFiles.length == 1):
+      const BrowserCommandIntent('selection-open'),
     BrowserKeyActivator(LogicalKeyboardKey.enter, alt: true,
       admit: () => admitListing() && _selectedFiles.length == 1):
       const BrowserCommandIntent('selection-details'),
@@ -3503,7 +3522,9 @@ class _FilesPageState extends State<FilesPage> {
               if (intent.id == 'close-details') {
                 if (_browserCommandsReady && _detailsPane != null) _dismissDetails();
               } else if (_isListingCommand(intent.id)) {
-                if (admitListing()) _runBrowserCommand(intent.id);
+                if (admitListing() && (intent.id != 'selection-open' || _admitSelectionOpen)) {
+                  _runBrowserCommand(intent.id);
+                }
               } else if (_admitBrowserKey) {
                 _runBrowserCommand(intent.id);
               }
