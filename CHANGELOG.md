@@ -6,6 +6,8 @@ release workflow refuses to publish if the entry is missing.
 
 ## [Unreleased]
 
+## [0.39.0] - 2026-11-30
+
 ### Bug fixes
 
 - Windows updater tests now retain and release only their own restarted processes before deleting disposable installs (#246), instead of assuming helper completion releases the running executable. A real PE regression covers image locks, successful and failed fixture bodies, and survival of an unrelated same-named process. Production updater behavior and installed acceptance (#28) are unchanged.
