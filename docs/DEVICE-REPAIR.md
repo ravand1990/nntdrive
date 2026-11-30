@@ -25,11 +25,12 @@ Distinct-key orphan handling requires explicit manual account-owner review:
 open/decrypt the retained spaces locally, inspect their files/history, and decide
 whether any ordinary guarded client file moves are appropriate. This API refuses
 to retire or merge distinct keys. There is no automatic orphan deletion, key
-replacement, SQL reassignment or heuristic bypass. Broader owner-confirmed
-orphan archiving/UI needs a separate design decision; this slice cannot make the
-original distinct-key rows confidently duplicate. The [historical identity archive contract](DEVICE-ARCHIVE-DESIGN.md) now has
+replacement, SQL reassignment or heuristic bypass. The separate bounded
+presentation archive below cannot make the original distinct-key rows confidently
+duplicate. The [historical identity archive contract](DEVICE-ARCHIVE-DESIGN.md) now has
 server schema/report and guarded set-archive support, independent of retirement.
-Its owner-confirmation UI and archived section are still proposed, not enabled.
+Its bounded Flutter owner-confirmation UI and archived section are implemented;
+installed acceptance remains unverified (#237).
 It does not relax this API's same-key guard or prove physical installation identity.
 
 ## Read-only report
@@ -49,7 +50,7 @@ same-account rows, never another account. The report writes nothing and returns
 no names, keyfiles, tokens, private keys or file content. Treat its metadata as
 account-private. Do not paste bearer credentials or full reports into logs/issues.
 
-## Server-only presentation archive
+## Presentation-only archive (server and bounded Flutter client)
 
 `POST /api/v1/devices/<UUID>/set-archive` is separate from retire/restore.
 See the [exact request/response contract](DEVICE-ARCHIVE-DESIGN.md#implemented-server-state-and-transaction).
@@ -66,9 +67,17 @@ Only archive state/revision and an opaque ID/state/revision audit record change.
 Distinct keys, revoked identities and retired identities may be archived or
 unarchived; no credential is restored or disabled. Login never clears archive.
 All roots remain in `/roots`, browsing and destination pickers. Older clients
-ignore the additive report fields and still show all identities. No client
-archive action/confirmation/section is implemented in this server slice. After
-ambiguous acknowledgement, reload the report rather than blindly retrying.
+ignore the additive report fields and still show all identities. Flutter now
+refreshes observations before **Review archive / Review unarchive**, requires
+explicit confirmation, and verifies exact archive state/revision plus unchanged
+security, retirement and root/envelope metadata before success. Archive takes
+precedence over retirement nesting; the counted expandable section always shows
+the current archived identity, and never hides unarchived retired children of an
+archived canonical. Counts describe loaded identities, not physical installs.
+Missing fields on old servers disable archive; malformed observations and failed
+label opening fail closed. Security fallback/revoke remains independent. After
+ambiguous acknowledgement, reload the report rather than blindly retrying or
+undoing. No new plaintext persistence or root filtering is introduced.
 
 ## Retire one duplicate
 
@@ -204,10 +213,10 @@ prompt; matching public keys are not a reason to use that security action.
 Narrow/enlarged-text, real loopback API payloads, ambiguity, stale callback,
 canonical-state changes, shared-marker refresh and session admission/drain are
 covered by client regressions. Installed lifecycle, data-preservation and
-accessibility acceptance remain #237. Distinct-key orphan archiving and
-one-row-per-install acceptance still need an explicit safe owner-review design
-on #234; exact retirement-link presentation is not an automatic repair or a
-physical-install grouping of historical distinct keys. Widget regressions cover
+accessibility acceptance remain #237. Bounded distinct-key presentation archival
+is implemented separately above; literal historical one-row-per-install acceptance
+remains open on #234. Exact retirement links and explicit archive choices are not
+physical-install inference. Widget regressions cover
 collapsed counts, exact canonical membership, expansion/restoration/security
 access, unrelated same-label/platform identities, anomalous links and 200% text.
 

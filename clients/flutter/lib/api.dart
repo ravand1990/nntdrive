@@ -217,6 +217,24 @@ bool _deviceUuid(String value) => RegExp(
     r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$').hasMatch(value);
 
 /// Account-private observations, retained only in session RAM.
+bool _archiveTimestamp(String value) {
+  final match = RegExp(r'^(\d{4})-(\d\d)-(\d\d)[Tt](\d\d):(\d\d):(\d\d)(?:\.\d+)?(?:[Zz]|[+-](\d\d):(\d\d))$').firstMatch(value);
+  if (match == null) return false;
+  final parts = [for (var i = 1; i <= 6; i++) int.parse(match[i]!)];
+  final date = DateTime.utc(parts[0], parts[1], parts[2]);
+  return date.year == parts[0] && date.month == parts[1] && date.day == parts[2] &&
+      parts[3] < 24 && parts[4] < 60 && parts[5] < 60 &&
+      (match[7] == null || (int.parse(match[7]!) < 24 && int.parse(match[8]!) < 60)) &&
+      DateTime.tryParse(value) != null;
+}
+
+class DeviceArchiveResult {
+  const DeviceArchiveResult(this.deviceId, this.archivedAt, this.revision);
+  final String deviceId;
+  final String? archivedAt;
+  final int revision;
+}
+
 class DeviceRepairInfo {
   DeviceRepairInfo.fromJson(Map<String, dynamic> j)
       : id = j['id'] as String, platform = j['platform'] as String,
@@ -230,7 +248,26 @@ class DeviceRepairInfo {
         lastSeenAt = j['last_seen_at'] as String?,
         revokedAt = j['revoked_at'] as String?,
         retiredAt = j['retired_at'] as String?,
-        retiredTo = j['retired_to'] as String? {
+        retiredTo = j['retired_to'] as String?,
+        archiveRevision = j['archive_revision'] as int?,
+        archivedAt = j['archived_at'] as String? {
+    if (j.containsKey('archive_revision') || j.containsKey('archived_at')) {
+      if (!j.containsKey('archive_revision') || !j.containsKey('archived_at') ||
+          archiveRevision == null || archiveRevision! < 0 ||
+          archiveRevision! > 9223372036854775807 ||
+          revision < 0 || revision > 9223372036854775807 ||
+          id == '00000000-0000-0000-0000-000000000000' ||
+          !j.containsKey('revoked_at') || !j.containsKey('retired_at') ||
+          !j.containsKey('retired_to') || !_archiveTimestamp(createdAt) ||
+          (revokedAt != null && !_archiveTimestamp(revokedAt!)) ||
+          (retiredAt != null && !_archiveTimestamp(retiredAt!)) ||
+          (archivedAt != null && !_archiveTimestamp(archivedAt!)) ||
+          !j.containsKey('last_seen_at') || !j.containsKey('node_id') ||
+          (lastSeenAt != null && !_archiveTimestamp(lastSeenAt!)) ||
+          (nodeId != null && (!_deviceUuid(nodeId!) || nodeId == '00000000-0000-0000-0000-000000000000'))) {
+        throw const FormatException('Invalid archive observations');
+      }
+    }
     if (!_deviceUuid(id) || revision < 0 || sameKeyCount < 1 ||
         platform.length > 128 || publicKey.length > 512 ||
         (retiredTo != null && !_deviceUuid(retiredTo!)) ||
@@ -242,6 +279,12 @@ class DeviceRepairInfo {
   final String? nodeId, lastSeenAt, revokedAt, retiredAt, retiredTo;
   final bool current, validPublicKey, duplicateCandidate;
   final int revision, sameKeyCount;
+  final int? archiveRevision;
+  final String? archivedAt;
+  bool get archiveSupported => archiveRevision != null;
+  bool get archived => archivedAt != null;
+  bool get canSetArchive => archiveSupported &&
+      archiveRevision! < 9223372036854775807 && (!current || archived);
   bool get retired => retiredTo != null;
   bool get revoked => revokedAt != null;
   bool get live => !retired && !revoked;
@@ -832,6 +875,37 @@ class ApiClient {
     } catch (_) {
       throw ApiException(0, 'device_review',
           'Outcome unconfirmed. Reload the report and inspect the exact target, canonical and revision before another explicit action. Old tokens are never restored.');
+    }
+  }
+
+  /// Presentation only. One attempt; even a malformed acknowledgement is ambiguous.
+  Future<DeviceArchiveResult> setDeviceArchive(DeviceRepairInfo target,
+      {required bool archived}) async {
+    try {
+      if (!target.canSetArchive || target.archived == archived) {
+        throw StateError('guard');
+      }
+      final result = await _repairRequest('POST',
+          '/devices/${target.id}/set-archive', body: {
+        'archived': archived,
+        'expected_archive_revision': target.archiveRevision,
+        'expected_repair_revision': target.revision,
+        'expected_last_seen_at': target.lastSeenAt,
+        'expected_node_id': target.nodeId,
+      });
+      final at = result['archived_at'];
+      if (result.length != 3 || !result.containsKey('archived_at') ||
+          result['device_id'] != target.id ||
+          result['archive_revision'] is! int ||
+          result['archive_revision'] != target.archiveRevision! + 1 ||
+          (archived ? at is! String || !_archiveTimestamp(at) : at != null)) {
+        throw StateError('acknowledgement');
+      }
+      return DeviceArchiveResult(target.id, at as String?,
+          result['archive_revision'] as int);
+    } catch (_) {
+      throw ApiException(0, 'device_review',
+          'Archive outcome unconfirmed. Reload report before another explicit decision. No automatic retry was made.');
     }
   }
 

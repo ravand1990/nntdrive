@@ -1,8 +1,8 @@
 # Historical distinct-key device review (#234)
 
-Status: **server schema/report and guarded set-archive operation implemented;
-client archive review/presentation remains proposed and is not enabled**.
-This document records the bounded server slice and the remaining client contract of
+Status: **server schema/report, guarded set-archive operation and bounded Flutter
+owner-confirmation/archive presentation implemented; installed acceptance unverified**.
+This document records the bounded server/client slices and their contract for
 [#234](https://github.com/ravand1990/nntdrive/issues/234). It does not approve a
 production repair, identify physical installations, change issue acceptance, or
 replace the [implemented same-key repair protocol](DEVICE-REPAIR.md).
@@ -16,7 +16,7 @@ The current stable enrollment record prevents new churn while it survives;
 retirement safely handles an explicitly chosen identical-key pair. Neither
 proves that distinct historical rows are one install.
 
-The proposed next increment is **owner-selected presentation archival**, not
+The implemented bounded increment is **owner-selected presentation archival**, not
 identity deduplication: an account owner can put a historical identity into an
 expandable **Archived identities (N)** section, inspect its retained space and
 undo the choice. The section is not a canonical device and has no replacement
@@ -24,7 +24,7 @@ identity. Every row retains its opaque ID and independent security state.
 Unreviewed identities stay separate. The UI must not call the resulting count
 "physical devices" or suggest that archiving repairs authentication or storage.
 
-| Action | Supported today | Proposed archive meaning |
+| Action | Existing boundary | Implemented archive meaning |
 |---|---|---|
 | Inspect a retained space | Fresh opaque mapping and authenticated local label | Reuse that path; no new bootstrap, subscription or sync |
 | Same-key retirement/restoration | Explicit canonical, guarded revisions, token invalidation | Unchanged; never relax its key-equality check |
@@ -105,7 +105,18 @@ chunk references, namespace events, subscriptions or client preferences. Failed
 writes roll back completely. An archive does not block token minting, root
 reuse, file access or sync; security controls remain independently available.
 
-## Proposed client owner flow (not implemented)
+## Implemented bounded client owner flow
+
+The existing report bounds remain ten 100-row pages, 256 KiB per response and a
+30-second request deadline. Both archive fields may be absent on an old server;
+archive actions then remain unavailable (including mixed-capability pages).
+Partially present or malformed archive fields, invalid revisions/timestamps/root
+IDs fail the report closed; they are never defaulted to unarchived revision zero.
+Same-key repair and the independent security-only fallback are not archive fallbacks.
+Review first refreshes the report and authenticated root labels, then confirms
+those observations; no admission is held while awaiting confirmation. One review
+is allowed at a time. Supported timestamps are strictly checked calendar RFC3339
+observations (leap-second representations fail closed).
 
 1. Load the bounded report and fresh root/label observations using existing
    session admission/drain. Keep labels in RAM. Incomplete/malformed reports or
@@ -176,6 +187,16 @@ cleanup is authorized by this design.
 | Interaction/lifetime | Real native/HTTP fixture outside widget HTTP overrides; production Manage devices, no default selection, Cancel/Back, narrow 200% text, security fallback, stale callbacks, session close/drain |
 | Privacy | Exact opaque-only HTTP bodies and secret-free errors/audit; no newly persisted decrypted label or comparison key |
 
+Client regressions are `device_archive_api_test.dart` (plain-test real loopback
+HTTP, exact opaque/null guards, native retained-label opening, redacted failures
+and lost responses before/after synthetic commit), `device_archive_dialog_test.dart`
+(production dialog confirmation, ambiguity, metadata read-back, archived grouping,
+current visibility, narrow 200% text and session drain/disposal), and the archive
+case in `device_review_integration_test.dart` (real FilesPage Manage devices wiring
+with native labels and distinct keys). These synthetic fixtures do not establish
+nonempty file-content preservation, installed lifecycle or real backend transport
+fault acceptance. Existing backend preservation evidence is unchanged.
+
 Run new regressions against original behavior, then implement and sabotage
 archive-only state changes and production action wiring independently. Run
 canonical pinned Rust/Flutter checks as applicable and record actual output.
@@ -202,5 +223,5 @@ prove two keys are one install, reassign roots, consolidate histories or fulfill
 #234's literal historical one-row-per-physical-install criterion. Keep the parent
 open until that remaining requirement is implemented safely or the coordinator
 explicitly resolves the evidence limitation. A documentation merge is not that
-decision. Server support does not implement the proposed client action or archived
-section, and does not claim installed acceptance or production repair.
+decision. The bounded client implements only the explicit action and archived
+section, not installed acceptance, content/history auditing or production repair.
