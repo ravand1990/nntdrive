@@ -1,5 +1,26 @@
 # Project status
 
+## Windows updater fixture process ownership (#246)
+
+The disposable replacement fixture now retains the real restarted process handle
+and releases only owned children in finally-cleanup before directory teardown.
+The production updater script and its replacement/data/backup assertions are
+unchanged. A compiled live-PE regression checks the actual image lock, success
+and injected-failure cleanup, and an unrelated same-named child's survival.
+Dropping ownership without termination/waiting fails on hosted Windows at the
+single-attempt recursive delete (`f8cc944`, Clients run 46399051297, job
+141780567312); the original short-lived fixture alone does not reproduce on
+every run. This establishes the resource-ownership failure class, not a handle
+trace identifying the descendant in every historical failure.
+
+Pinned `bash scripts/dev-check.sh flutter-exec bash -ec 'flutter analyze --no-pub
+&& flutter test --no-pub'` passes clean analysis and **1,100 tests / six skips**
+on Linux; Windows-specific execution is not implied by those skips. The exact-base
+release FFI was copied into the isolated worktree because no native source changed;
+no host SDK or shared writable cache was used. Installed Windows/Linux updater,
+installer, and clean-machine acceptance remain #28/#11. Hosted corrected-head
+Windows evidence is recorded on the issue/PR separately.
+
 ## Single-selected item action menu keyboard admission (#219 bounded slice)
 
 Listing-focused **Shift+F10** and palette **Item actions** now open the existing
