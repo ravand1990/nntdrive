@@ -1,5 +1,25 @@
 # Project status
 
+## Single-selected palette Move command (#219 bounded slice)
+
+**Move selected** in Commands/Shortcut help reuses the existing guarded Move
+picker for exactly one original selected file or folder. It shares count/busy,
+current-route, session and listing/navigation/filter/mode generation admission.
+The current parent is disabled; **Move here** explicitly attempts the existing
+conditional move. Cancel performs no move preflight or write. No clipboard Cut
+binding, batch move, protocol, crypto or persistence behavior is added.
+
+Eight production sealed-name widget regressions cover file/folder List/Grid,
+source identity, destination selection/cancellation, count/help availability,
+native text Cut/IME, stale callbacks, refresh/error/filter/mode/covered routes,
+close/disposal and narrow 200% text. All eight fail against original production;
+disconnected Move dispatch fails all four positive adapter cases. Restored
+canonical `bash scripts/dev-check.sh flutter` exits 0: release FFI build, clean
+analysis, **1,131 passes / six skips**. Independent review finds no blockers.
+New fixtures cancel before mutation; existing Move protocol tests cover writes,
+not installed palette-origin success. Installed acceptance remains #222; direct
+mutation keys, inline rename, drag/drop and broader #219 stages remain unfinished.
+
 ## Single-selected palette Copy command (#219 bounded slice)
 
 **Copy selected** in Commands reuses the existing remote-copy destination picker
