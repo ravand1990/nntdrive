@@ -8,6 +8,8 @@ release workflow refuses to publish if the entry is missing.
 
 ### Features
 
+- **Trash selected** in Commands/Shortcut help opens the existing single-item Trash confirmation for exactly one original selected file or folder (#219 bounded slice). Explicit **Delete** still authorizes the existing logical deletion; Cancel/Escape sends no write. Count, busy, modal, lifecycle and listing-generation guards apply. No direct Delete/Backspace binding or batch deletion is added; installed acceptance remains #222.
+
 - **Move selected** in Commands reuses the guarded destination picker for exactly one original selected file or folder (#219 bounded slice). It is palette-only, not clipboard Cut; Ctrl/Cmd+X remains native editing. Count, busy, route, lifecycle and listing-generation guards apply. Cancel sends no move write; existing collision and conditional mutation semantics are unchanged. Broader redesign and installed acceptance (#222) remain unfinished.
 
 - **Copy selected** in Commands opens the existing remote-copy destination picker and separate guarded confirmation for exactly one original selected file or folder (#219 bounded slice); Shortcut help lists the same command and availability. It is palette-only, not clipboard export: Ctrl/Cmd+C remains native editing/clipboard behavior. Empty/multiple selection, busy/modal/covered/loading/error/closed views and obsolete generations reject admission. Existing collision, bounded-folder and no-blind-retry semantics are unchanged; broader #219 and installed acceptance #222 remain open.

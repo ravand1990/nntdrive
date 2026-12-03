@@ -1,5 +1,27 @@
 # Project status
 
+## Single-selected palette Trash command (#219 bounded slice)
+
+**Trash selected** in Commands/Shortcut help now delegates exactly one original
+selected file/folder to the existing single-item Trash confirmation/action. Only
+explicit **Delete** authorizes the ordinary logical deletion; Cancel/Escape sends
+no deletion or preflight. Count/busy availability, current-route, session and
+listing/navigation/filter/mode generation admission match Copy/Move selected.
+No Delete/Backspace binding, batch deletion, protocol, retention, restore, purge,
+crypto or account-scoping behavior is changed.
+
+Nine production native sealed-name regressions cover file/folder List/Grid,
+original model/opaque target, confirmation-before-write, cancellation, exactly
+one confirmed delete, count/help availability, editing/IME, modal/covered routes,
+refresh/error, filter/mode/navigation invalidation, close/disposal and narrow
+200% text. Original production fails eight tests (the navigation/modal rejection
+case already passes); disconnecting only Trash dispatch fails all four positive
+file/folder List/Grid cases. Restored focused tests pass **9/9**, and canonical
+`bash scripts/dev-check.sh flutter` exits 0: pinned Flutter 3.47.9 / Dart 3.13.7,
+release FFI build, clean analysis, **1,140 passes / six skips**. Confirmed writes
+use an instrumented fixture API, not a deployed backend or installed client.
+Installed acceptance remains #222; broader #219 stages remain unfinished.
+
 ## Single-selected palette Move command (#219 bounded slice)
 
 **Move selected** in Commands/Shortcut help reuses the existing guarded Move
