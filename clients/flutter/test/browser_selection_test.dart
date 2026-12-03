@@ -383,7 +383,7 @@ void main() {
           await copyPalette(tester);
           final command = tester.widget<BrowserCommandPalette>(find.byType(BrowserCommandPalette))
               .commands.singleWhere((c) => c.id == 'selection-trash');
-          expect(command.binding, isEmpty, reason: 'No destructive key binding');
+          expect(command.binding, 'Delete', reason: 'Confirmation, not immediate deletion');
           expect(command.disabledReason, isNull);
           await tester.enterText(find.widgetWithText(TextField, 'Search commands'), 'Trash selected');
           await tester.pumpAndSettle();
@@ -411,7 +411,176 @@ void main() {
     }
   }
 
-  testWidgets('selected Trash rejects empty multiple editing IME and Delete keys', (tester) async {
+  for (final grid in [false, true]) {
+    for (final folder in [false, true]) {
+      testWidgets('selected Delete confirmed ${folder ? 'folder' : 'file'} ${grid ? 'grid' : 'list'}', (tester) async {
+        final (_, api, _) = await mount(tester);
+        if (grid) await tapLabel(tester, 'Grid');
+        await select(tester);
+        final source = api.entries[folder ? 0 : 1];
+        final reads = api.parents.length;
+        await tester.tap(find.text(folder ? 'Entry 00000' : 'Entry 00001'));
+        await tester.pumpAndSettle();
+        for (final outcome in ['Cancel', 'barrier', 'Delete']) {
+          // Pointer selection restores primary listing focus after dismissal.
+          if (outcome != 'Cancel') {
+            await tester.tap(find.text(folder ? 'Entry 00000' : 'Entry 00001'));
+            await tester.tap(find.text(folder ? 'Entry 00000' : 'Entry 00001'));
+            await tester.pumpAndSettle();
+          }
+          await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+          await tester.pumpAndSettle();
+          expect(find.widgetWithText(AlertDialog, folder ? 'Delete folder?' : 'Delete file?'), findsOneWidget);
+          expect(api.deleted, isEmpty, reason: 'Delete key only opens ordinary confirmation');
+          expect(api.parents.length, reads);
+          // Modal admission also rejects a second Delete.
+          await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+          await tester.pumpAndSettle();
+          expect(find.byType(AlertDialog), findsOneWidget);
+          if (outcome == 'barrier') {
+            await tester.tapAt(const Offset(5, 5));
+          } else {
+            await tester.tap(find.widgetWithText(outcome == 'Delete' ? FilledButton : TextButton, outcome));
+          }
+          await tester.pumpAndSettle();
+          expect(find.byType(AlertDialog), findsNothing);
+          if (outcome != 'Delete') {
+            expect(api.deleted, isEmpty);
+            expect(api.entries, contains(same(source)));
+          }
+        }
+        expect(api.deleted, [source.id], reason: 'Exactly the original opaque ID, once');
+        expect(api.entries, hasLength(2));
+        expect(tester.takeException(), isNull);
+      });
+    }
+  }
+
+  BrowserKeyActivator deleteKey(WidgetTester tester) => tester.widgetList<Shortcuts>(find.byType(Shortcuts))
+      .expand((s) => s.shortcuts.entries)
+      .singleWhere((e) => e.value is BrowserCommandIntent && (e.value as BrowserCommandIntent).id == 'selection-trash').key as BrowserKeyActivator;
+
+  testWidgets('selected Delete rejects counts modifiers repeat editing IME controls and modal', (tester) async {
+    final (_, api, _) = await mount(tester);
+    await select(tester);
+    for (final count in [0, 2]) {
+      if (count == 2) {
+        await tester.tap(find.text('Entry 00000'));
+        await tester.tap(find.text('Entry 00001'));
+        await tester.pumpAndSettle();
+      }
+      expect(deleteKey(tester).admit(), isFalse);
+      await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
+    }
+    await tester.tap(find.text('Entry 00000'));
+    await tester.pumpAndSettle();
+    expect(deleteKey(tester).admit(), isTrue);
+    for (final modifier in [LogicalKeyboardKey.shiftLeft, LogicalKeyboardKey.controlLeft,
+        LogicalKeyboardKey.metaLeft, LogicalKeyboardKey.altLeft]) {
+      await tester.sendKeyDownEvent(modifier);
+      await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+      await tester.sendKeyUpEvent(modifier);
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
+    }
+    final key = deleteKey(tester);
+    final action = tester.widgetList<Actions>(find.byType(Actions))
+        .map((a) => a.actions[BrowserCommandIntent]).whereType<CallbackAction<BrowserCommandIntent>>().single;
+    expect(key.accepts(const KeyRepeatEvent(physicalKey: PhysicalKeyboardKey.delete,
+        logicalKey: LogicalKeyboardKey.delete, timeStamp: Duration.zero), HardwareKeyboard.instance), isFalse);
+    await tester.tap(find.byType(TextField));
+    await tester.pumpAndSettle();
+    expect(deleteKey(tester).admit(), isFalse);
+    await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+    final editable = tester.widget<EditableText>(find.byType(EditableText));
+    editable.controller.value = const TextEditingValue(text: 'Entry',
+        selection: TextSelection.collapsed(offset: 5), composing: TextRange(start: 0, end: 5));
+    expect(deleteKey(tester).admit(), isFalse);
+    await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    final clear = find.widgetWithText(TextButton, 'Clear selection');
+    await tester.ensureVisible(clear);
+    Focus.of(tester.element(find.descendant(of: clear, matching: find.byType(Text)).first)).requestFocus();
+    await tester.pumpAndSettle();
+    expect(deleteKey(tester).admit(), isFalse);
+    await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+    await tester.pumpAndSettle();
+    final checkbox = find.byType(Checkbox).first;
+    Focus.of(tester.element(find.descendant(of: checkbox, matching: find.byType(Semantics)).last)).requestFocus();
+    await tester.pumpAndSettle();
+    expect(FocusManager.instance.primaryFocus!.context!.findAncestorWidgetOfExactType<Checkbox>(), isNotNull);
+    expect(deleteKey(tester).admit(), isFalse);
+    const ActionDispatcher().invokeAction(action, const BrowserCommandIntent('selection-trash'));
+    await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    await tester.tap(find.byTooltip('New'));
+    await tester.pumpAndSettle();
+    expect(deleteKey(tester).admit(), isFalse);
+    await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(api.deleted, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final invalidation in ['refresh', 'filter', 'mode', 'rename', 'closing', 'close', 'dispose']) {
+    testWidgets('selected Delete rejects retained activator and action $invalidation', (tester) async {
+      final (session, api, _) = await mount(tester);
+      await select(tester);
+      await tester.tap(find.text('Entry 00001'));
+      await tester.pumpAndSettle();
+      final key = deleteKey(tester);
+      expect(key.admit(), isTrue);
+      final action = tester.widgetList<Actions>(find.byType(Actions))
+          .map((a) => a.actions[BrowserCommandIntent]).whereType<CallbackAction<BrowserCommandIntent>>().single;
+      Completer<void>? gate;
+      Future<void>? refreshing;
+      switch (invalidation) {
+        case 'refresh':
+          gate = Completer<void>();
+          api.gate = gate.future;
+          refreshing = tester.widget<RefreshIndicator>(find.byType(RefreshIndicator)).onRefresh();
+          await tester.pump();
+        case 'filter': await tester.enterText(find.byType(TextField), 'Entry');
+        case 'mode':
+          await tapLabel(tester, 'Exit selection');
+          await select(tester);
+          await tester.tap(find.text('Entry 00001'));
+          await tester.pumpAndSettle();
+        case 'rename':
+          await tester.sendKeyEvent(LogicalKeyboardKey.f2);
+          await tester.pumpAndSettle();
+          await tester.enterText(find.byKey(const ValueKey('inline-rename-name')), 'Draft');
+          gate = Completer<void>();
+          api.renameGate = gate.future;
+          await tester.tap(find.text('Save'));
+          await tester.pump();
+        case 'closing': await session.operations.drain(session.handle);
+        case 'close': session.search.close();
+        case 'dispose': await tester.pumpWidget(const SizedBox());
+      }
+      expect(key.admit(), isFalse);
+      const ActionDispatcher().invokeAction(action, const BrowserCommandIntent('selection-trash'));
+      if (invalidation != 'dispose' && invalidation != 'mode') {
+        await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+      }
+      await tester.pump();
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(api.deleted, isEmpty);
+      gate?.complete();
+      if (refreshing != null) await refreshing;
+      await tester.pumpAndSettle();
+      expect(key.admit(), isFalse, reason: 'Old activators never revive');
+      expect(api.deleted, isEmpty);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('selected Trash rejects empty multiple editing IME and Backspace', (tester) async {
     final (_, api, _) = await mount(tester);
     await select(tester);
     for (final count in [0, 2]) {
@@ -443,8 +612,7 @@ void main() {
     final keys = tester.widgetList<Shortcuts>(find.byType(Shortcuts))
         .expand((s) => s.shortcuts.entries)
         .where((e) => e.value is BrowserCommandIntent);
-    expect(keys.where((e) => (e.value as BrowserCommandIntent).id == 'selection-trash'), isEmpty);
-    await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+    expect(keys.where((e) => (e.value as BrowserCommandIntent).id == 'selection-trash'), hasLength(1));
     await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
     await tester.pumpAndSettle();
     expect(find.byType(AlertDialog), findsNothing);

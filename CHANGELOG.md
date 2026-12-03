@@ -8,6 +8,8 @@ release workflow refuses to publish if the entry is missing.
 
 ### Features
 
+- **Delete** with primary focus on the folder listing opens the existing **Trash selected** confirmation for exactly one original selected file or folder in List/Grid (#219 bounded slice). It never deletes immediately; Cancel, Escape or barrier dismissal sends no write. Text/IME, focused toolbar/checkbox controls, loading/modal/closed/draining views, busy operations, repeats and obsolete listing callbacks reject admission. Backspace, modified Delete (including Shift+Delete), bulk deletion and new deletion endpoints are not added. Installed acceptance remains #222.
+
 - **F2 / Rename selected** now edits one original selected file or folder inline in List/Grid (#219 bounded slice). Enter outside IME composition or visible 48 dp Save attempts once; Escape/Cancel discard, blur never saves, and unchanged names close without a write. Definite validation/collision rejection preserves the draft. Save reuses authenticated sibling checks and conditional ciphertext-only rename, with fresh post-await lifecycle/model guards and session drain; ambiguous outcomes require Refresh, never automatic retry. Ordinary item-menu Rename keeps its dialog. Installed acceptance remains #222 and the broader redesign stays unfinished.
 
 ## [0.40.0] - 2026-12-03

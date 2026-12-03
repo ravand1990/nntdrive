@@ -354,7 +354,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Browser shortcuts'), findsOneWidget);
       await tester.ensureVisible(
-        find.textContaining('Selection commands are unfinished'),
+        find.textContaining('Delete with focus on the listing itself opens the existing Trash confirmation'),
       );
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);

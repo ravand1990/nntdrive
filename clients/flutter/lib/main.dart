@@ -1586,7 +1586,10 @@ class _FilesPageState extends State<FilesPage> {
   }
 
   void _selectionTrash() {
-    if (!_browserCommandsReady || _renaming || _selectedFiles.length != 1) return;
+    if (!_browserCommandsReady || _renaming || _selectedFiles.length != 1 ||
+        widget.session.operations.isClosing(widget.session.handle)) {
+      return;
+    }
     final file = _selectedFiles.values.single;
     if (!identical(_listingFilesById[file.id], file)) return;
     _dismissDetails();
@@ -1595,7 +1598,7 @@ class _FilesPageState extends State<FilesPage> {
     _runItemAction(file, ItemActionKind.delete);
   }
 
-  // Direct Open/Rename belong to the listing, not toolbar/checkbox controls.
+  // Direct Open/Rename/Delete belong to the listing, not toolbar/checkbox controls.
   bool get _admitSelectionOpen => _listingFocus.hasPrimaryFocus;
 
   // A retained shortcut/action must not be revived by reused transport models.
@@ -1689,7 +1692,7 @@ class _FilesPageState extends State<FilesPage> {
     BrowserCommand('selection-move', 'Move selected',
         disabledReason: _selectedFiles.length != 1 ? 'Select exactly one item'
             : _renaming ? 'File operation in progress' : null),
-    BrowserCommand('selection-trash', 'Trash selected',
+    BrowserCommand('selection-trash', 'Trash selected', binding: 'Delete',
         disabledReason: _selectedFiles.length != 1 ? 'Select exactly one item'
             : _renaming ? 'File operation in progress' : null),
     BrowserCommand('selection-actions', 'Item actions', binding: 'Shift+F10',
@@ -1808,6 +1811,10 @@ class _FilesPageState extends State<FilesPage> {
     BrowserKeyActivator(LogicalKeyboardKey.f2,
       admit: () => admitListing() && _admitSelectionOpen && !_renaming && _selectedFiles.length == 1):
       const BrowserCommandIntent('selection-rename'),
+    BrowserKeyActivator(LogicalKeyboardKey.delete,
+      admit: () => admitListing() && _admitSelectionOpen && !_renaming &&
+          !widget.session.operations.isClosing(widget.session.handle) && _selectedFiles.length == 1):
+      const BrowserCommandIntent('selection-trash'),
     BrowserKeyActivator(LogicalKeyboardKey.enter, alt: true,
       admit: () => admitListing() && _selectedFiles.length == 1):
       const BrowserCommandIntent('selection-details'),
@@ -3716,7 +3723,8 @@ class _FilesPageState extends State<FilesPage> {
                 if (_browserCommandsReady && _detailsPane != null) _dismissDetails();
               } else if (_isListingCommand(intent.id)) {
                 if (admitListing() &&
-                    ((intent.id != 'selection-open' && intent.id != 'selection-rename') || _admitSelectionOpen)) {
+                    ((intent.id != 'selection-open' && intent.id != 'selection-rename' &&
+                        intent.id != 'selection-trash') || _admitSelectionOpen)) {
                   _runBrowserCommand(intent.id);
                 }
               } else if (_admitBrowserKey) {
