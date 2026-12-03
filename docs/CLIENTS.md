@@ -73,6 +73,15 @@ bound and retains native editing/clipboard behavior, including editable/IME focu
 Empty/multiple selections, busy file operations, modal/covered routes, loading,
 error, closed/disposed views and obsolete generations cannot admit this command.
 
+**Move selected** in Commands is likewise palette-only for exactly one original
+selected file or folder, with the same count/busy and generation/lifecycle guards.
+Choose a fresh destination and explicitly select **Move here** to attempt the
+existing guarded move; unlike Copy, no second confirmation dialog follows.
+Cancel performs no move preflight or write. The current parent stays disabled,
+and existing canonical collision and conditional mutation checks remain unchanged.
+Ctrl/Cmd+X is not bound: native text Cut and IME behavior remain intact. This is
+not a clipboard Cut/Paste implementation or batch move.
+
 Selection and original model references live only in page RAM. Refresh (including
 failure), navigation, close and disposal clear it; changing the folder filter
 clears selections while retaining mode, so hidden entries are not selected.

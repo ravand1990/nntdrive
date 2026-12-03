@@ -271,6 +271,10 @@ revive an old selection. No immediate write or new mutation protocol is added.
 Ctrl/Cmd+C remains unbound, preserving native editing/IME and clipboard behavior:
 remote duplication is not clipboard export. Existing collision, bounded subtree
 and ambiguous-outcome/no-blind-retry semantics remain unchanged.
+The next bounded increment adds palette-only **Move selected** through the same
+original-model and generation guards, reusing the existing destination picker.
+**Move here** attempts the guarded mutation; Cancel performs no move preflight or
+write. It does not bind Ctrl/Cmd+X or implement clipboard Cut/Paste.
 No batch operations, Ctrl-click/range/long-press selection or Delete/Move/Copy
 shortcuts are delivered. Production native sealed-name
 fixtures exercise behavior and synthetic 10k lazy construction, not installed
