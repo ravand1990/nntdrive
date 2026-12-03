@@ -1,5 +1,48 @@
 # Project status
 
+## Inline single-selected Rename (#219 bounded slice)
+
+**F2** and explicit palette **Rename selected** now open a page-owned inline
+List/Grid editor for one original selected file or folder. Enter outside IME
+composition or a visible 48 dp Save attempts once; Escape/Cancel discard, blur
+never saves, and unchanged names close without IO. Definite validation/collision
+rejections retain the draft with safe inline guidance. Ordinary item-menu Rename
+still uses its dialog; the shared conditional ciphertext-only writer and protocol
+are unchanged. Fixed-height Grid editors scroll internally at narrow/200% text.
+
+Typing holds no session operation. Save freshly obtains siblings inside session
+ownership and rechecks edit token, original model, listing/navigation/selection
+and live session after awaiting preflight. Refresh, navigation, filter (including
+Clear), selection, presentation, session close/replacement and disposal invalidate
+the editor; admitted writes drain without stale UI publication. Ambiguous failures
+close the editor with Refresh guidance, never automatic retry or undo.
+
+Production native sealed-name fixtures cover successful file/folder List/Grid
+writes through an instrumented API, exact selected ID, authenticated ciphertext,
+fresh snapshots, duplicate-submit exclusion, IME admission, definite validation/
+collision/stale-source/unreadable-sibling rejection, cancellation/unchanged/blur,
+stale edit callbacks, suspended preflight invalidation, no operation while typing,
+close/drain and narrow enlarged Grid controls. The eight existing F2/palette
+admission tests now assert inline editors; ordinary menu dialog cancellation and
+separate native/loopback `file_rename_test.dart` coverage remain intact.
+
+Baseline selection passes **59/59**. The first **16** new inline tests all fail
+against original production; independently disconnecting only command dispatch
+fails all **eight** file/folder List/Grid adapters, disconnecting only Grid editor
+wiring fails both guarded Grid success cases, and removing only the post-await
+admission guard fails all **nine** suspended-preflight cases. Each sabotage is
+restored. Restored affected checks pass clean analysis and **99 tests**.
+Canonical `bash scripts/dev-check.sh flutter` exits 0: pinned Flutter 3.47.9 /
+Dart 3.13.7, native release FFI build, clean analysis and **1,163 passes / six
+skips**. Task containers/networks are removed. Nonfatal SDK tag-fetch DNS/permission
+warnings remain; the wrapper's disk gate was not bypassed.
+
+These are widget/fixture and existing loopback checks, not installed-client or
+real-backend acceptance. Installed IME/keyboard, screen-reader, screenshot and
+performance acceptance remains #222. Drag/drop, embedded shell, remaining direct
+mutation keys and broader visual/mobile stages remain unfinished; #219 stays open.
+This section supersedes the older F2-dialog and inline-rename gap statements below.
+
 ## Single-selected palette Trash command (#219 bounded slice)
 
 **Trash selected** in Commands/Shortcut help now delegates exactly one original

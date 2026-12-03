@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nntdrive/browser_commands.dart';
+import 'package:nntdrive/api.dart';
+import 'package:nntdrive/appearance.dart';
 import 'package:nntdrive/browser_file_details.dart';
 import 'package:nntdrive/browser_views.dart';
 import 'package:nntdrive/main.dart';
@@ -20,6 +22,21 @@ import 'browser_views_test.dart' show BrowserApi, BrowserSync, file;
 
 class SelectionApi extends BrowserApi {
   final deleted = <String>[];
+  final renamed = <({String id, String sealed, List<RemoteFile>? siblings})>[];
+  Future<void>? renameGate;
+  int? renameStatus;
+  @override
+  Future<void> renameFile(String id, String nameEnc,
+      {String? parentId, List<RemoteFile>? siblings}) async {
+    renamed.add((id: id, sealed: nameEnc, siblings: siblings));
+    if (renameGate != null) await renameGate;
+    if (renameStatus != null) throw ApiException(renameStatus!, 'fixture', 'private diagnostics');
+    final index = entries.indexWhere((f) => f.id == id);
+    final old = entries[index];
+    entries[index] = RemoteFile(old.id, old.parentId, nameEnc, old.isDir,
+        old.size, old.favorite, old.revision + 1, old.currentVersion);
+  }
+
 
   @override
   Future<void> deleteFile(String id) async {
@@ -84,6 +101,271 @@ void main() {
     await chord(tester, help ? LogicalKeyboardKey.slash : LogicalKeyboardKey.keyK);
     await tester.pumpAndSettle();
   }
+
+  Future<void> beginInline(WidgetTester tester, {bool grid = false, bool folder = false}) async {
+    if (grid) await tapLabel(tester, 'Grid');
+    await select(tester);
+    await tester.tap(find.text(folder ? 'Entry 00000' : 'Entry 00001'));
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.f2);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('inline-rename-name')), findsOneWidget);
+    expect(find.byType(AlertDialog), findsNothing);
+  }
+
+  for (final grid in [false, true]) {
+    for (final folder in [false, true]) {
+      testWidgets('inline rename guarded success ${grid ? 'grid' : 'list'} ${folder ? 'folder' : 'file'}', (tester) async {
+        final (session, api, _) = await mount(tester);
+        final source = api.entries[folder ? 0 : 1];
+        final reads = api.parents.length;
+        await beginInline(tester, grid: grid, folder: folder);
+        expect(api.parents.length, reads);
+        final input = find.byKey(const ValueKey('inline-rename-name'));
+        await tester.tap(input);
+        await tester.pumpAndSettle();
+        expect(tester.widget<TextField>(input).focusNode!.hasPrimaryFocus, isTrue);
+        final writeGate = Completer<void>();
+        api.renameGate = writeGate.future;
+        await tester.enterText(input, 'New name');
+        await tester.testTextInput.receiveAction(TextInputAction.done);
+        await tester.testTextInput.receiveAction(TextInputAction.done);
+        await tester.pump();
+        expect(api.parents.length, reads + 1, reason: 'Exactly one fresh preflight while write is pending');
+        writeGate.complete();
+        await tester.pumpAndSettle();
+        expect(api.renamed, hasLength(1));
+        expect(api.renamed.single.id, source.id);
+        expect(api.renamed.single.siblings, contains(same(source)));
+        expect(api.renamed.single.sealed, isNot(contains('New name')));
+        expect(NativeBridge.instance.openName(session.handle, source.id,
+            api.renamed.single.sealed), 'New name');
+        expect(api.parents.length, reads + 3, reason: 'Fresh preflight followed by ordinary listing/conflict refresh');
+        expect(find.byKey(const ValueKey('inline-rename-name')), findsNothing);
+        expect(find.text('New name'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      });
+    }
+  }
+
+  testWidgets('inline rename validation collision unchanged Escape and no blur commit', (tester) async {
+    final (_, api, _) = await mount(tester);
+    await beginInline(tester);
+    final input = find.byKey(const ValueKey('inline-rename-name'));
+    await tester.enterText(input, 'CON');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(find.text('This name is reserved on Windows.'), findsOneWidget);
+    expect(tester.widget<TextField>(input).controller!.text, 'CON');
+    expect(api.renamed, isEmpty);
+    await tester.enterText(input, 'entry 00000');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('already exists'), findsOneWidget);
+    expect(tester.widget<TextField>(input).controller!.text, 'entry 00000');
+    expect(api.renamed, isEmpty);
+    await tester.enterText(input, 'Entry 00001');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(input, findsNothing);
+    expect(api.renamed, isEmpty);
+    await tester.tap(find.text('Entry 00001'));
+    await tester.tap(find.text('Entry 00001'));
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.f2);
+    await tester.pumpAndSettle();
+    await tester.enterText(input, 'Draft');
+    await tester.tap(find.byWidgetPredicate((w) => w is TextField && w.decoration?.hintText == 'Filter this folder'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(input).focusNode!.hasFocus, isFalse);
+    expect(input, findsOneWidget);
+    expect(api.renamed, isEmpty);
+    await tester.tap(input);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(input, findsNothing);
+    expect(api.renamed, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final invalidation in ['refresh', 'filter', 'clear', 'view', 'sort', 'selection', 'navigation', 'close', 'dispose']) {
+    testWidgets('inline rename suspended preflight rejects $invalidation', (tester) async {
+      final (session, api, _) = await mount(tester);
+      await beginInline(tester);
+      final input = find.byKey(const ValueKey('inline-rename-name'));
+      await tester.enterText(input, 'Draft');
+      final gate = Completer<void>();
+      api.gate = gate.future;
+      await tester.tap(find.text('Save'));
+      await tester.pump();
+      switch (invalidation) {
+        case 'refresh': await tester.tap(find.byTooltip('Refresh'));
+        case 'filter': await tester.enterText(find.byWidgetPredicate((w) => w is TextField && w.decoration?.hintText == 'Filter this folder'), 'missing');
+        case 'clear': await tapLabel(tester, 'Clear selection');
+        case 'view': await tapLabel(tester, 'Grid');
+        case 'sort': await tapLabel(tester, 'Ascending');
+        case 'selection': await tester.tap(find.text('Entry 00002'));
+        case 'navigation': tester.widget<BrowserFilesView>(find.byType(BrowserFilesView)).onOpen(api.entries[0]);
+        case 'close': session.search.close();
+        case 'dispose': await tester.pumpWidget(const SizedBox());
+      }
+      await tester.pump();
+      gate.complete();
+      await tester.pumpAndSettle();
+      expect(api.renamed, isEmpty);
+      expect(input, findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('inline rename IME submission and definite rejection retain draft', (tester) async {
+    final (_, api, _) = await mount(tester);
+    await beginInline(tester);
+    final input = find.byKey(const ValueKey('inline-rename-name'));
+    tester.widget<TextField>(input).controller!.value = const TextEditingValue(
+      text: 'Draft', selection: TextSelection.collapsed(offset: 5),
+      composing: TextRange(start: 0, end: 5));
+    tester.widget<TextField>(input).onSubmitted!('Draft');
+    await tester.pumpAndSettle();
+    expect(api.renamed, isEmpty);
+    await tester.enterText(input, 'Draft');
+    api.renameStatus = 409;
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(api.renamed, hasLength(1));
+    expect(tester.widget<TextField>(input).controller!.text, 'Draft');
+    expect(find.textContaining('This folder changed'), findsOneWidget);
+    expect(find.textContaining('private diagnostics'), findsNothing);
+    api.renameStatus = 500;
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(api.renamed, hasLength(2), reason: 'No automatic retry');
+    expect(input, findsNothing, reason: 'Ambiguous write requires explicit refresh');
+    expect(find.textContaining('private diagnostics'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final change in ['stale-source', 'unreadable-sibling', 'validation-rejection']) {
+    testWidgets('inline rename fresh snapshot rejects $change without losing draft', (tester) async {
+      final (_, api, _) = await mount(tester);
+      await beginInline(tester);
+      final input = find.byKey(const ValueKey('inline-rename-name'));
+      await tester.enterText(input, 'Draft');
+      if (change == 'validation-rejection') {
+        api.renameStatus = 400;
+      } else {
+        final index = change == 'stale-source' ? 1 : 0;
+        final old = api.entries[index];
+        api.entries[index] = RemoteFile(old.id, old.parentId,
+            change == 'stale-source' ? old.nameEnc : 'invalid', old.isDir,
+            old.size, old.favorite, old.revision + 1, old.currentVersion);
+      }
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(api.renamed, hasLength(change == 'validation-rejection' ? 1 : 0));
+      expect(tester.widget<TextField>(input).controller!.text, 'Draft');
+      expect(find.textContaining('private diagnostics'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('inline rename typing holds no session operation and stale Save rejects restart', (tester) async {
+    final (session, api, _) = await mount(tester);
+    await beginInline(tester);
+    final input = find.byKey(const ValueKey('inline-rename-name'));
+    await tester.enterText(input, 'First draft');
+    final save = tester.widget<TextButton>(find.widgetWithText(TextButton, 'Save')).onPressed!;
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.f2);
+    await tester.pumpAndSettle();
+    await tester.enterText(input, 'Second draft');
+    save();
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(input).controller!.text, 'Second draft');
+    expect(api.renamed, isEmpty);
+    var drained = false;
+    final drain = session.operations.drain(session.handle).then((_) => drained = true);
+    await tester.pump();
+    expect(drained, isTrue, reason: 'Typing does not hold a session operation');
+    await drain;
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(api.renamed, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final replaceSession in [false, true]) {
+    testWidgets('inline rename invalidates ${replaceSession ? 'session replacement' : 'density presentation'} during preflight', (tester) async {
+      final (session, api, page) = await mount(tester);
+      await beginInline(tester);
+      final input = find.byKey(const ValueKey('inline-rename-name'));
+      await tester.enterText(input, 'Draft');
+      final gate = Completer<void>();
+      api.gate = gate.future;
+      await tester.tap(find.text('Save'));
+      await tester.pump();
+      final replacement = Session(server: session.server, token: session.token,
+          handle: session.handle, accountId: session.accountId, email: session.email,
+          operations: session.operations);
+      addTearDown(replacement.search.close);
+      await tester.pumpWidget(MaterialApp(home: FilesPage(
+          session: replaceSession ? replacement : session,
+          sync: page.sync, operations: page.operations, updates: page.updates,
+          themeMode: page.themeMode, onTheme: page.onTheme, onSignOut: page.onSignOut,
+          api: api, browserDensity: BrowserDensity.compact)));
+      gate.complete();
+      await tester.pumpAndSettle();
+      expect(input, findsNothing);
+      expect(api.renamed, isEmpty);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('inline rename admitted write drains on session close', (tester) async {
+    final (session, api, _) = await mount(tester);
+    await beginInline(tester);
+    await tester.enterText(find.byKey(const ValueKey('inline-rename-name')), 'Draft');
+    final gate = Completer<void>();
+    api.renameGate = gate.future;
+    await tester.tap(find.text('Save'));
+    await tester.pump();
+    expect(api.renamed, hasLength(1));
+    session.search.close();
+    var drained = false;
+    final drain = session.operations.drain(session.handle).then((_) => drained = true);
+    await tester.pump();
+    expect(drained, isFalse);
+    gate.complete();
+    await tester.pumpAndSettle();
+    await drain;
+    expect(drained, isTrue);
+    expect(find.byKey(const ValueKey('inline-rename-name')), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('inline rename narrow 200 percent grid fits Save Cancel and error', (tester) async {
+    tester.view.physicalSize = const Size(390, 1000);
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await mount(tester);
+    await beginInline(tester, grid: true, folder: true);
+    await tester.enterText(find.byKey(const ValueKey('inline-rename-name')), 'CON');
+    await tester.ensureVisible(find.text('Save'));
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    for (final label in ['Save', 'Cancel']) {
+      final button = find.widgetWithText(TextButton, label);
+      await tester.ensureVisible(button);
+      await tester.pumpAndSettle();
+      expect(tester.getSize(button).height, greaterThanOrEqualTo(48));
+      expect(button.hitTestable(), findsOneWidget);
+    }
+    expect(tester.takeException(), isNull);
+  });
 
   for (final grid in [false, true]) {
     for (final folder in [false, true]) {
@@ -742,13 +1024,14 @@ void main() {
             await tester.sendKeyEvent(LogicalKeyboardKey.f2);
           }
           await tester.pumpAndSettle();
-          expect(find.widgetWithText(AlertDialog, folder ? 'Rename folder' : 'Rename file'), findsOneWidget);
-          expect(tester.widget<TextField>(find.byType(TextField).last).controller!.text, label);
+          expect(find.byKey(const ValueKey('inline-rename-name')), findsOneWidget);
+          expect(find.byType(AlertDialog), findsNothing);
+          expect(tester.widget<TextField>(find.byKey(const ValueKey('inline-rename-name'))).controller!.text, label);
           await tester.sendKeyDownEvent(LogicalKeyboardKey.f2);
           await tester.sendKeyRepeatEvent(LogicalKeyboardKey.f2);
           await tester.sendKeyUpEvent(LogicalKeyboardKey.f2);
           await tester.pumpAndSettle();
-          expect(find.byType(AlertDialog), findsOneWidget);
+          expect(find.byKey(const ValueKey('inline-rename-name')), findsOneWidget);
           await tester.tap(find.text('Cancel'));
           await tester.pumpAndSettle();
           expect(api.parents.length, calls, reason: 'Admission and cancellation perform no preflight or write');

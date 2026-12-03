@@ -180,7 +180,7 @@ only the bounded browser-level subset described below is implemented. Use
 | Intent | Desktop binding | Safety/availability |
 |---|---|---|
 | Open selected | Enter | Implemented for exactly one original selected listing item with listing-self focus: existing folder navigation or file action sheet, not implicit preview/download. Palette/help share availability. Focused controls keep their own Enter behavior. |
-| Rename selected | F2 | Implemented for exactly one original selected listing item with listing-self focus; existing guarded rename dialog, authenticated preflight and conditional write. Explicit palette action shares availability; not inline rename. |
+| Rename selected | F2 | Implemented for exactly one original selected listing item with listing-self focus; inline draft, explicit Save/Cancel, fresh authenticated preflight and conditional write. Explicit palette action shares availability; ordinary item-menu Rename keeps its dialog. |
 | Delete | Delete | Existing logical-delete confirmation; never permanent purge by shortcut. |
 | Copy selected | Palette only (implemented) | Exactly one original selected file/folder; existing destination picker and separate guarded confirmation. No Ctrl/Cmd+C binding or OS clipboard export. |
 | Move / Copy shortcuts | Ctrl+Shift+M / Ctrl+Shift+C (proposed only) | Destination picker; Copy is an explicit operation, not plaintext clipboard export. |
@@ -257,12 +257,26 @@ files show the guarded action sheet, never an implicit content transfer or
 external application. Enter requires listing-self focus so toolbar and checkbox
 activation stays native; palette/help use the same count/availability registry.
 Stale palette choices reject disposed/covered routes before consulting context.
-The next bounded increment adds **F2 / Rename selected** for exactly one original
-selected file or folder, reusing `_runItemAction` and the existing rename dialog,
-local authenticated sibling/collision preflight and conditional ciphertext-only
-write. F2 requires listing-self focus; the palette action is explicit and shares
-count/busy availability and generation guards. Cancellation admits no preflight
-or write; no automatic or blind mutation retry is added. This is not inline rename.
+The bounded **F2 / Rename selected** increment now presents an inline List/Grid
+editor for exactly one original selected file or folder. F2 requires listing-self
+focus; the explicit palette action shares count/busy availability and generation
+guards. The page owns its draft, focus and edit token. Enter outside composition
+or a visible 48 dp Save attempts once; Escape/Cancel discard, blur never saves,
+and unchanged names close without IO. Definite validation/collision rejection
+retains input with safe inline guidance. Grid editors scroll inside the existing
+fixed tile extent, including narrow/200% text layouts. Ordinary item-menu Rename
+still uses its dialog.
+
+Save uses the existing device/portable validation and `renameRemoteEntry`, not a
+new writer. It obtains a fresh sibling snapshot under session operation ownership
+and rechecks the edit token, original model, listing/navigation/selection and live
+session after the await, before sealing or publishing. Refresh/navigation/filter
+(including Clear), selection/presentation/session changes and disposal invalidate
+the editor; admitted writes still drain, and stale completions cannot revive it.
+Typing holds no operation. Ambiguous failures close with Refresh guidance, never
+automatic retry/undo. Native sealed-name widget fixtures exercise actual writes
+through instrumented APIs; existing loopback rename tests retain HTTP coverage.
+Installed keyboard/IME/accessibility/performance acceptance remains #222.
 The next bounded increment adds palette-only **Copy selected** for exactly one
 original selected file/folder via the existing destination picker and separate
 Copy confirmation. It shares count/busy availability and listing/navigation/
