@@ -1469,6 +1469,16 @@ class _FilesPageState extends State<FilesPage> {
     _runItemAction(file, ItemActionKind.move);
   }
 
+  void _selectionTrash() {
+    if (!_browserCommandsReady || _renaming || _selectedFiles.length != 1) return;
+    final file = _selectedFiles.values.single;
+    if (!identical(_listingFilesById[file.id], file)) return;
+    _dismissDetails();
+    _listingFocus.requestFocus();
+    // Reuse the ordinary single-item Trash confirmation, never an immediate write.
+    _runItemAction(file, ItemActionKind.delete);
+  }
+
   // Direct Open/Rename belong to the listing, not toolbar/checkbox controls.
   bool get _admitSelectionOpen => _listingFocus.hasPrimaryFocus;
 
@@ -1485,7 +1495,7 @@ class _FilesPageState extends State<FilesPage> {
   static bool _isListingCommand(String id) =>
       id == 'select-all' || id == 'clear-selection' || id == 'selection-details' ||
       id == 'selection-actions' || id == 'selection-open' || id == 'selection-rename' ||
-      id == 'selection-copy' || id == 'selection-move';
+      id == 'selection-copy' || id == 'selection-move' || id == 'selection-trash';
 
   Widget _selectionControls(List<RemoteFile> visible) {
     if (!_selectionMode) {
@@ -1561,6 +1571,9 @@ class _FilesPageState extends State<FilesPage> {
         disabledReason: _selectedFiles.length != 1 ? 'Select exactly one item'
             : _renaming ? 'File operation in progress' : null),
     BrowserCommand('selection-move', 'Move selected',
+        disabledReason: _selectedFiles.length != 1 ? 'Select exactly one item'
+            : _renaming ? 'File operation in progress' : null),
+    BrowserCommand('selection-trash', 'Trash selected',
         disabledReason: _selectedFiles.length != 1 ? 'Select exactly one item'
             : _renaming ? 'File operation in progress' : null),
     BrowserCommand('selection-actions', 'Item actions', binding: 'Shift+F10',
@@ -1646,6 +1659,7 @@ class _FilesPageState extends State<FilesPage> {
       case 'selection-rename': _selectionRename();
       case 'selection-copy': _selectionCopy();
       case 'selection-move': _selectionMove();
+      case 'selection-trash': _selectionTrash();
       case 'refresh': _refresh();
       case 'filter': _folderFilterFocus.requestFocus();
       case 'search': _openAccountSearch();

@@ -18,6 +18,16 @@ import 'package:nntdrive/update_checks.dart';
 import 'browser_commands_test.dart' show chord;
 import 'browser_views_test.dart' show BrowserApi, BrowserSync, file;
 
+class SelectionApi extends BrowserApi {
+  final deleted = <String>[];
+
+  @override
+  Future<void> deleteFile(String id) async {
+    deleted.add(id);
+    entries.removeWhere((entry) => entry.id == id);
+  }
+}
+
 void main() {
   Future<void> tapLabel(WidgetTester tester, String label) async {
     final target = find.text(label);
@@ -26,14 +36,14 @@ void main() {
     await tester.tap(target);
     await tester.pumpAndSettle();
   }
-  Future<(Session, BrowserApi, FilesPage)> mount(WidgetTester tester,
+  Future<(Session, SelectionApi, FilesPage)> mount(WidgetTester tester,
       {int count = 3}) async {
     final bridge = NativeBridge.instance;
     final keys = await tester.runAsync(
         () => bridge.generateAccountAsync('selection fixture password'));
     final handle = bridge.unlock(jsonEncode(keys!['keyfile']),
         'selection fixture password')['handle'] as int;
-    final api = BrowserApi();
+    final api = SelectionApi();
     for (var i = 0; i < count; i++) {
       final id = '00000000-0000-4000-8000-${i.toString().padLeft(12, '0')}';
       api.entries.add(file(id, dir: i == 0, size: i + 10,
@@ -74,6 +84,258 @@ void main() {
     await chord(tester, help ? LogicalKeyboardKey.slash : LogicalKeyboardKey.keyK);
     await tester.pumpAndSettle();
   }
+
+  for (final grid in [false, true]) {
+    for (final folder in [false, true]) {
+      testWidgets('selected Trash palette production ${folder ? 'folder' : 'file'} ${grid ? 'grid' : 'list'}', (tester) async {
+        final (_, api, _) = await mount(tester);
+        if (grid) await tapLabel(tester, 'Grid');
+        await select(tester);
+        final source = api.entries[folder ? 0 : 1];
+        await tester.tap(find.text(folder ? 'Entry 00000' : 'Entry 00001'));
+        await tester.pumpAndSettle();
+        final view = tester.widget<BrowserFilesView>(find.byType(BrowserFilesView));
+        expect(view.files.singleWhere((f) => f.id == source.id), same(source));
+        final reads = api.parents.length;
+        for (final confirm in [false, true]) {
+          await copyPalette(tester);
+          final command = tester.widget<BrowserCommandPalette>(find.byType(BrowserCommandPalette))
+              .commands.singleWhere((c) => c.id == 'selection-trash');
+          expect(command.binding, isEmpty, reason: 'No destructive key binding');
+          expect(command.disabledReason, isNull);
+          await tester.enterText(find.widgetWithText(TextField, 'Search commands'), 'Trash selected');
+          await tester.pumpAndSettle();
+          await tester.tap(find.byKey(const ValueKey('command-selection-trash')));
+          await tester.pumpAndSettle();
+          expect(find.widgetWithText(AlertDialog, folder ? 'Delete folder?' : 'Delete file?'), findsOneWidget);
+          expect(find.textContaining('retention window lasts'), findsOneWidget);
+          if (!folder) expect(find.textContaining('cannot be physically deleted'), findsOneWidget);
+          expect(api.deleted, isEmpty, reason: 'Opening confirmation never mutates');
+          expect(api.parents.length, reads);
+          await tester.tap(find.widgetWithText(confirm ? FilledButton : TextButton, confirm ? 'Delete' : 'Cancel'));
+          await tester.pumpAndSettle();
+          if (!confirm) {
+            expect(api.deleted, isEmpty, reason: 'Cancel sends no deletion');
+            expect(api.parents.length, reads, reason: 'Cancel sends no preflight');
+            expect(api.entries, contains(same(source)));
+          }
+        }
+        expect(api.deleted, [source.id], reason: 'Only the original selected opaque ID is trashed once');
+        expect(api.entries, hasLength(2));
+        expect(find.byType(AlertDialog), findsNothing);
+        expect(find.byTooltip('Select items'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      });
+    }
+  }
+
+  testWidgets('selected Trash rejects empty multiple editing IME and Delete keys', (tester) async {
+    final (_, api, _) = await mount(tester);
+    await select(tester);
+    for (final count in [0, 2]) {
+      if (count == 2) {
+        await tester.tap(find.text('Entry 00000'));
+        await tester.tap(find.text('Entry 00001'));
+        await tester.pumpAndSettle();
+      }
+      await copyPalette(tester, help: count == 2);
+      final command = tester.widget<BrowserCommandPalette>(find.byType(BrowserCommandPalette))
+          .commands.singleWhere((c) => c.id == 'selection-trash');
+      expect(command.disabledReason, 'Select exactly one item');
+      if (count == 0) {
+        await tester.enterText(find.widgetWithText(TextField, 'Search commands'), 'Trash selected');
+        await tester.pumpAndSettle();
+      }
+      final row = find.byKey(const ValueKey('command-selection-trash'));
+      await tester.ensureVisible(row);
+      await tester.pumpAndSettle();
+      expect(tester.widget<ListTile>(row).enabled, isFalse);
+      await tester.tap(row);
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+    }
+    await tester.tap(find.text('Entry 00000'));
+    await tester.pumpAndSettle();
+    final keys = tester.widgetList<Shortcuts>(find.byType(Shortcuts))
+        .expand((s) => s.shortcuts.entries)
+        .where((e) => e.value is BrowserCommandIntent);
+    expect(keys.where((e) => (e.value as BrowserCommandIntent).id == 'selection-trash'), isEmpty);
+    await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+    await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    var action = tester.widgetList<Actions>(find.byType(Actions))
+        .map((a) => a.actions[BrowserCommandIntent]).whereType<CallbackAction<BrowserCommandIntent>>().single;
+    await tester.tap(find.byType(TextField));
+    await tester.pumpAndSettle();
+    const ActionDispatcher().invokeAction(action, const BrowserCommandIntent('selection-trash'));
+    await copyPalette(tester);
+    expect(find.byType(BrowserCommandPalette), findsNothing);
+    final editable = tester.widget<EditableText>(find.byType(EditableText));
+    editable.controller.value = const TextEditingValue(text: 'Entry',
+        selection: TextSelection.collapsed(offset: 5), composing: TextRange(start: 0, end: 5));
+    await tester.pumpAndSettle();
+    action = tester.widgetList<Actions>(find.byType(Actions))
+        .map((a) => a.actions[BrowserCommandIntent]).whereType<CallbackAction<BrowserCommandIntent>>().single;
+    const ActionDispatcher().invokeAction(action, const BrowserCommandIntent('selection-trash'));
+    await copyPalette(tester);
+    expect(find.byType(BrowserCommandPalette), findsNothing);
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(api.deleted, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('selected Trash rejects obsolete navigation and other modal routes', (tester) async {
+    final (_, api, _) = await mount(tester);
+    await select(tester);
+    await tester.tap(find.text('Entry 00000'));
+    await tester.pumpAndSettle();
+    final action = tester.widgetList<Actions>(find.byType(Actions))
+        .map((a) => a.actions[BrowserCommandIntent]).whereType<CallbackAction<BrowserCommandIntent>>().single;
+    await tester.tap(find.byTooltip('New'));
+    await tester.pumpAndSettle();
+    const ActionDispatcher().invokeAction(action, const BrowserCommandIntent('selection-trash'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    Navigator.of(tester.element(find.byType(BottomSheet))).pop();
+    await tester.pumpAndSettle();
+    await tapLabel(tester, 'Exit selection');
+    await tester.tap(find.text('Entry 00000'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Up one folder'));
+    await tester.pumpAndSettle();
+    await select(tester);
+    await tester.tap(find.text('Entry 00000'));
+    await tester.pumpAndSettle();
+    const ActionDispatcher().invokeAction(action, const BrowserCommandIntent('selection-trash'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(api.deleted, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('selected Trash narrow enlarged palette and Escape cancellation', (tester) async {
+    tester.view.physicalSize = const Size(390, 900);
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final (_, api, _) = await mount(tester);
+    await select(tester);
+    await tester.tap(find.text('Entry 00001'));
+    await tester.pumpAndSettle();
+    final reads = api.parents.length;
+    await copyPalette(tester);
+    await tester.enterText(find.widgetWithText(TextField, 'Search commands'), 'Trash selected');
+    await tester.pumpAndSettle();
+    final row = find.byKey(const ValueKey('command-selection-trash'));
+    await tester.ensureVisible(row);
+    await tester.pumpAndSettle();
+    expect(row.hitTestable(), findsOneWidget);
+    expect(tester.getSize(row).height, greaterThanOrEqualTo(48));
+    await tester.tap(row);
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(AlertDialog, 'Delete file?'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(api.deleted, isEmpty);
+    expect(api.parents.length, reads);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('selected Trash rejects retained palette and action after refresh close disposal', (tester) async {
+    final (session, api, _) = await mount(tester);
+    await select(tester);
+    await tester.tap(find.text('Entry 00000'));
+    await tester.pumpAndSettle();
+    final action = tester.widgetList<Actions>(find.byType(Actions))
+        .map((a) => a.actions[BrowserCommandIntent]).whereType<CallbackAction<BrowserCommandIntent>>().single;
+    await copyPalette(tester);
+    final tile = tester.widget<ListTile>(find.byKey(const ValueKey('command-selection-trash')));
+    final gate = Completer<void>();
+    api.gate = gate.future;
+    final refreshing = tester.widget<RefreshIndicator>(find.byType(RefreshIndicator)).onRefresh();
+    await tester.pump();
+    tile.onTap!();
+    const ActionDispatcher().invokeAction(action, const BrowserCommandIntent('selection-trash'));
+    api.fail = true;
+    gate.complete();
+    await refreshing;
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    api.gate = null;
+    api.fail = false;
+    await tester.tap(find.text('Retry'));
+    await tester.pumpAndSettle();
+    await select(tester);
+    await tester.tap(find.text('Entry 00000'));
+    await tester.pumpAndSettle();
+    const ActionDispatcher().invokeAction(action, const BrowserCommandIntent('selection-trash'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    await copyPalette(tester);
+    final closedTile = tester.widget<ListTile>(find.byKey(const ValueKey('command-selection-trash')));
+    session.search.close();
+    await tester.pumpAndSettle();
+    closedTile.onTap!();
+    await tester.pumpWidget(const MaterialApp(home: SizedBox()));
+    closedTile.onTap!();
+    const ActionDispatcher().invokeAction(action, const BrowserCommandIntent('selection-trash'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(api.deleted, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('selected Trash retained actions reject filter selection modes and covered routes', (tester) async {
+    final (_, api, _) = await mount(tester);
+    await select(tester);
+    await tester.tap(find.text('Entry 00000'));
+    await tester.pumpAndSettle();
+    CallbackAction<BrowserCommandIntent> snapshot() => tester.widgetList<Actions>(find.byType(Actions))
+        .map((a) => a.actions[BrowserCommandIntent]).whereType<CallbackAction<BrowserCommandIntent>>().single;
+    var action = snapshot();
+    await tapLabel(tester, 'Exit selection');
+    await select(tester);
+    await tester.tap(find.text('Entry 00000'));
+    await tester.pumpAndSettle();
+    const ActionDispatcher().invokeAction(action, const BrowserCommandIntent('selection-trash'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    action = snapshot();
+    await tester.enterText(find.byType(TextField), 'Entry');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Entry 00000'));
+    await tester.pumpAndSettle();
+    const ActionDispatcher().invokeAction(action, const BrowserCommandIntent('selection-trash'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    action = snapshot();
+    final navigator = Navigator.of(tester.element(find.byType(FilesPage)));
+    navigator.push(MaterialPageRoute<void>(builder: (_) => const Scaffold(body: Text('Covered'))));
+    await tester.pumpAndSettle();
+    const ActionDispatcher().invokeAction(action, const BrowserCommandIntent('selection-trash'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    navigator.pop();
+    await tester.pumpAndSettle();
+    await copyPalette(tester);
+    await tester.enterText(find.widgetWithText(TextField, 'Search commands'), 'Trash selected');
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('command-selection-trash')));
+    await tester.pumpAndSettle();
+    const ActionDispatcher().invokeAction(action, const BrowserCommandIntent('selection-trash'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(api.deleted, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
 
   for (final grid in [false, true]) {
     for (final folder in [false, true]) {

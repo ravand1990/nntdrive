@@ -275,6 +275,13 @@ The next bounded increment adds palette-only **Move selected** through the same
 original-model and generation guards, reusing the existing destination picker.
 **Move here** attempts the guarded mutation; Cancel performs no move preflight or
 write. It does not bind Ctrl/Cmd+X or implement clipboard Cut/Paste.
+The next bounded increment adds palette-only **Trash selected** for exactly one
+original selected file/folder via `_runItemAction` and the existing single-item
+Trash confirmation. Explicit **Delete** still authorizes the ordinary logical
+deletion; Cancel/Escape sends no preflight or write. The command shares count/busy,
+current-route, lifecycle and listing/navigation/filter/mode generation admission.
+It does not bind Delete/Backspace, implement batch deletion, or change retention,
+restore, purge, account scoping or the deletion protocol.
 No batch operations, Ctrl-click/range/long-press selection or Delete/Move/Copy
 shortcuts are delivered. Production native sealed-name
 fixtures exercise behavior and synthetic 10k lazy construction, not installed

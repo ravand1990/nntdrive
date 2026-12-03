@@ -82,6 +82,16 @@ and existing canonical collision and conditional mutation checks remain unchange
 Ctrl/Cmd+X is not bound: native text Cut and IME behavior remain intact. This is
 not a clipboard Cut/Paste implementation or batch move.
 
+**Trash selected** in Commands/Shortcut help is palette-only for exactly one
+original selected file or folder. It opens the same **Delete file? / Delete
+folder?** confirmation as the item action menu: only an explicit **Delete**
+authorizes the existing logical deletion. Cancel or Escape sends no deletion or
+preflight. Items remain restorable only while the retention window lasts; posted
+Usenet articles cannot be physically deleted. Count/busy availability and the same
+route, listing/navigation/filter/mode, session-close and disposal guards apply.
+Delete and Backspace are not bound, editing/IME behavior stays native, and no bulk
+deletion or new deletion protocol is added.
+
 Selection and original model references live only in page RAM. Refresh (including
 failure), navigation, close and disposal clear it; changing the folder filter
 clears selections while retaining mode, so hidden entries are not selected.
