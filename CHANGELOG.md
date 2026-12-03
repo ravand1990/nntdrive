@@ -6,6 +6,8 @@ release workflow refuses to publish if the entry is missing.
 
 ## [Unreleased]
 
+## [0.40.0] - 2026-12-03
+
 ### Features
 
 - **Trash selected** in Commands/Shortcut help opens the existing single-item Trash confirmation for exactly one original selected file or folder (#219 bounded slice). Explicit **Delete** still authorizes the existing logical deletion; Cancel/Escape sends no write. Count, busy, modal, lifecycle and listing-generation guards apply. No direct Delete/Backspace binding or batch deletion is added; installed acceptance remains #222.
