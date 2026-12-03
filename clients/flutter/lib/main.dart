@@ -59,6 +59,7 @@ import 'move_dialog.dart';
 import 'folder_picker.dart';
 import 'discard_on_back.dart';
 import 'rename_dialog.dart';
+import 'inline_rename.dart';
 import 'native.dart';
 import 'reference_backfill.dart';
 import 'sync_controller.dart';
@@ -1367,6 +1368,7 @@ class _FilesPageState extends State<FilesPage> {
 
   void _clearSelection({bool exit = true}) {
     if (!mounted) return;
+    _invalidateInlineRename();
     setState(() {
       ++_selectionGeneration;
       _selectedFiles.clear();
@@ -1393,6 +1395,7 @@ class _FilesPageState extends State<FilesPage> {
     final admit = _selectionAdmission;
     return (file) {
       if (!admit() || !identical(_listingFilesById[file.id], file)) return;
+      _invalidateInlineRename();
       _listingFocus.requestFocus();
       setState(() {
         if (_selectedFiles.remove(file.id) == null) _selectedFiles[file.id] = file;
@@ -1405,6 +1408,7 @@ class _FilesPageState extends State<FilesPage> {
 
   void _selectAllVisible() {
     if (!_browserCommandsReady || _visibleFiles.isEmpty) return;
+    _invalidateInlineRename();
     _dismissDetails();
     _listingFocus.requestFocus();
     setState(() {
@@ -1439,14 +1443,126 @@ class _FilesPageState extends State<FilesPage> {
     _open(file);
   }
 
+  final _inlineDraft = TextEditingController();
+  final _inlineFocus = FocusNode(debugLabel: 'Inline rename');
+  RemoteFile? _inlineFile;
+  int _inlineToken = 0;
+  String? _inlineError;
+  bool _inlineSaving = false;
+
+  // Invalidating presentation does not cancel an already admitted write: the
+  // session operation continues to own/drain it, without reviving stale UI.
+  void _invalidateInlineRename() {
+    ++_inlineToken;
+    _inlineFile = null;
+    _inlineError = null;
+    _inlineSaving = false;
+  }
+
+  void _cancelInlineRename(int token) {
+    if (!mounted || token != _inlineToken) return;
+    setState(_invalidateInlineRename);
+    _listingFocus.requestFocus();
+  }
+
   void _selectionRename() {
-    if (!_browserCommandsReady || _renaming || _selectedFiles.length != 1) return;
+    if (!_browserCommandsReady || _renaming || _inlineFile != null || _selectedFiles.length != 1) return;
     final file = _selectedFiles.values.single;
     if (!identical(_listingFilesById[file.id], file)) return;
     _dismissDetails();
-    _listingFocus.requestFocus();
-    // Reuse the ordinary guarded dialog/preflight/conditional-write path.
-    _runItemAction(file, ItemActionKind.rename);
+    setState(() {
+      ++_inlineToken;
+      _inlineFile = file;
+      _inlineError = null;
+      _inlineDraft.value = TextEditingValue(text: _name(file),
+          selection: TextSelection(baseOffset: 0, extentOffset: _name(file).length));
+    });
+    _inlineFocus.requestFocus();
+  }
+
+  Widget? _inlineEditorFor(RemoteFile file) {
+    if (!identical(_inlineFile, file)) return null;
+    final token = _inlineToken;
+    return InlineRenameEditor(controller: _inlineDraft, focus: _inlineFocus,
+        saving: _inlineSaving, error: _inlineError,
+        onSave: () => _saveInlineRename(token),
+        onCancel: () => _cancelInlineRename(token));
+  }
+
+  Future<void> _saveInlineRename(int token) async {
+    final file = _inlineFile;
+    if (file == null || token != _inlineToken || _inlineSaving || _renaming ||
+        !_browserCommandsReady || _inlineDraft.value.composing.isValid &&
+        !_inlineDraft.value.composing.isCollapsed) {
+      return;
+    }
+    final session = widget.session;
+    final generation = _refreshGeneration;
+    final navigation = _navigationGeneration;
+    final selection = _selectionGeneration;
+    bool current() => mounted && identical(widget.session, session) &&
+        _browserCommandsReady &&
+        !session.search.closed && !session.operations.isClosing(session.handle) &&
+        token == _inlineToken && identical(_inlineFile, file) &&
+        generation == _refreshGeneration && navigation == _navigationGeneration &&
+        selection == _selectionGeneration &&
+        identical(_listingFilesById[file.id], file) &&
+        _selectedFiles.length == 1 && identical(_selectedFiles[file.id], file);
+    if (!current()) return;
+    final name = _inlineDraft.text;
+    if (name == _name(file)) {
+      _cancelInlineRename(token);
+      return;
+    }
+    final root = accountRootForNodeId(file.id, _sync.accountRoots);
+    final invalid = root != null && !root.isGlobal
+        ? deviceNameValidationError(name) ?? renameValidationError(name)
+        : renameValidationError(name);
+    if (invalid != null) {
+      setState(() => _inlineError = invalid);
+      return;
+    }
+    setState(() { _inlineSaving = true; _renaming = true; _inlineError = null; });
+    try {
+      final written = await session.operations.run(session.handle, () async {
+        final siblings = await _api.listFiles(parentId: file.parentId);
+        // Preflight can outlive refresh, filter, selection, navigation or close.
+        // Check before sealing/publishing, inside session ownership.
+        if (!current()) return false;
+        await renameRemoteEntry(api: _api, handle: session.handle,
+            file: file, name: name, snapshot: siblings);
+        return true;
+      });
+      if (!current() || !written) return;
+      _recordActivity(ActivityKind.renamed, '${_name(file)} → $name', itemId: file.id);
+      _cancelInlineRename(token);
+      await _refresh();
+    } on RenameFailure catch (e) {
+      if (current()) setState(() => _inlineError = e.message);
+    } on ApiException catch (e) {
+      if (current()) {
+        if (e.status == 400 || e.status == 422) {
+          setState(() => _inlineError = 'Rename rejected. Check the name and refresh if the entry changed.');
+        } else {
+          _cancelInlineRename(token);
+          _showError('Rename outcome unknown. Refresh before trying again.');
+        }
+      }
+    } catch (_) {
+      // A transport error may follow a committed write. Never retry it or
+      // expose backend/native diagnostics; require an explicit fresh listing.
+      if (current()) {
+        _cancelInlineRename(token);
+        _showError('Rename outcome unknown. Refresh before trying again.');
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _renaming = false;
+          if (token == _inlineToken) _inlineSaving = false;
+        });
+      }
+    }
   }
 
   void _selectionCopy() {
@@ -1896,7 +2012,24 @@ class _FilesPageState extends State<FilesPage> {
   }
 
   @override
+  void didUpdateWidget(covariant FilesPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.session, widget.session)) {
+      oldWidget.session.search.removeListener(_onSearchLifecycle);
+      widget.session.search.addListener(_onSearchLifecycle);
+      _invalidateInlineRename();
+    }
+    if (oldWidget.browserDensity != widget.browserDensity ||
+        oldWidget.themeMode != widget.themeMode) {
+      _invalidateInlineRename();
+    }
+  }
+
+  @override
   void dispose() {
+    _invalidateInlineRename();
+    _inlineDraft.dispose();
+    _inlineFocus.dispose();
     _sync.removeListener(_onSyncChanged);
     _selectedFiles.clear();
     _listingFilesById.clear();
@@ -3666,7 +3799,7 @@ class _FilesPageState extends State<FilesPage> {
       body: _backScope(_detailsLayout(Focus(focusNode: _listingFocus,
         skipTraversal: true, child: Listener(
         onPointerDown: (_) {
-          if (!_listingFocus.hasFocus) _listingFocus.requestFocus();
+          if (_inlineFile == null && !_listingFocus.hasFocus) _listingFocus.requestFocus();
         }, child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -3700,9 +3833,9 @@ class _FilesPageState extends State<FilesPage> {
           ])),
           BrowserViewControls(
             view: _browserView, sort: _browserSort, descending: _browserDescending,
-            onView: (value) => setState(() => _browserView = value),
-            onSort: (value) => setState(() => _browserSort = value),
-            onDirection: () => setState(() => _browserDescending = !_browserDescending),
+            onView: (value) => setState(() { _invalidateInlineRename(); _browserView = value; }),
+            onSort: (value) => setState(() { _invalidateInlineRename(); _browserSort = value; }),
+            onDirection: () => setState(() { _invalidateInlineRename(); _browserDescending = !_browserDescending; }),
           ),
           Expanded(
             child: _loading
@@ -3736,6 +3869,7 @@ class _FilesPageState extends State<FilesPage> {
                                 onPressed: () {
                                   _dismissDetails();
                                   setState(() {
+                                    _invalidateInlineRename();
                                     ++_selectionGeneration;
                                     _selectedFiles.clear();
                                     _search = '';
@@ -3760,6 +3894,7 @@ class _FilesPageState extends State<FilesPage> {
                         onDetails: _detailsCallback,
                         isSelected: (file) => identical(_selectedFiles[file.id], file),
                         onToggleSelection: _selectionCallback,
+                        editorFor: _inlineEditorFor,
                       ),
               ),
           ),

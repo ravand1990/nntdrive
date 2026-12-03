@@ -165,7 +165,9 @@ class BrowserFilesView extends StatelessWidget {
     required this.onDetails,
     this.isSelected,
     this.onToggleSelection,
+    this.editorFor,
   });
+  final Widget? Function(RemoteFile)? editorFor;
   final List<RemoteFile> files;
   final BrowserDensity density;
   final BrowserView view;
@@ -195,6 +197,7 @@ class BrowserFilesView extends StatelessWidget {
         onActions: () => onActions(file),
         onReveal: () => onReveal(file),
         onDetails: () => onDetails(file),
+        editor: editorFor?.call(file),
         selected: isSelected?.call(file) ?? false,
         onToggleSelection: onToggleSelection == null
             ? null : () => onToggleSelection!(file),
@@ -251,6 +254,7 @@ class BrowserFileTile extends StatelessWidget {
     required this.onDetails,
     this.selected = false,
     this.onToggleSelection,
+    this.editor,
   });
   final RemoteFile file;
   final BrowserDensity density;
@@ -259,6 +263,7 @@ class BrowserFileTile extends StatelessWidget {
   final bool pinned;
   final bool grid;
   final VoidCallback onOpen, onActions, onReveal, onDetails;
+  final Widget? editor;
   final bool selected;
   final VoidCallback? onToggleSelection;
 
@@ -312,6 +317,11 @@ class BrowserFileTile extends StatelessWidget {
       message: name,
       child: Text(name, maxLines: 2, overflow: TextOverflow.ellipsis),
     );
+    if (editor != null) {
+      final content = Padding(padding: const EdgeInsets.all(12), child: editor!);
+      return Card(margin: grid ? EdgeInsets.zero : const EdgeInsets.all(4),
+        child: grid ? SingleChildScrollView(child: content) : content);
+    }
     return Semantics(
       selected: onToggleSelection == null ? null : selected,
       child: LayoutBuilder(builder: (context, constraints) {

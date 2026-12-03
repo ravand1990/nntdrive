@@ -51,16 +51,27 @@ sheet returns listing focus. A focused toolbar button or checkbox keeps its own
 Enter behavior; editing/IME, modal/covered routes, loading/error/closed views,
 repeated keys and obsolete generation callbacks cannot admit listing Open.
 
-With the same listing-self focus, **F2** opens **Rename selected** for exactly one
-original selected file or folder. Commands offers the same explicit action and
-Shortcut help lists F2 and its disabled reason. This uses the existing rename
-dialog, not inline editing: only its separate confirmation admits the guarded
-rename. Cancel performs no preflight or write. Names and collision comparisons
-stay local; the existing fresh authenticated sibling check and conditional
-ciphertext-only rename are unchanged. Stale listing/navigation/filter/mode
-generations, editing/IME, focused controls, modal/covered routes, loading/error,
-closed/disposed views, repeats and a rename already in progress reject admission.
-No automatic retry or compensating write is introduced.
+With the same listing-self focus, **F2** starts inline **Rename selected** for
+exactly one original selected file or folder in List or Grid. Commands offers the
+same explicit action and Shortcut help lists F2 and its disabled reason. The
+focused Name field owns its draft; **Enter** (outside IME composition) or visible
+48 dp **Save** attempts once. **Escape** or **Cancel** discards the draft; changing
+focus does not save. An unchanged name closes without a preflight or write.
+Definite validation/collision rejection preserves the draft and a safe inline
+error. Grid editors scroll inside the existing fixed-height tile on narrow/200%
+text layouts, keeping Save/Cancel reachable without overflow.
+
+Typing holds no session operation. Save freshly reads siblings under session
+ownership, then rechecks the edit token, original model, listing/navigation/
+selection generations and live session before the existing authenticated local
+collision check and conditional ciphertext-only rename. Refresh, navigation,
+filter changes (including Clear filter), selection changes, List/Grid, sort,
+appearance, session close/replacement and disposal invalidate the edit. Already
+admitted writes drain on close without publishing stale UI. Ambiguous failures
+close the editor and ask for Refresh; no automatic retry or undo is introduced.
+Ordinary item-menu Rename still uses its existing confirmation dialog. Editing/
+IME, focused controls, modal/covered routes, loading/error/closed/disposed views,
+repeated keys and a rename already in progress cannot admit listing F2.
 
 **Copy selected** in Commands (Ctrl/Cmd+K) is an explicit, palette-only
 remote-copy action for exactly one original selected file or folder. Shortcut
@@ -270,7 +281,7 @@ width-capped dialog scrolls, including its header/search on short windows.
 | Escape | Dismiss Details first, otherwise clear selection while staying in mode |
 | Alt+Enter | Existing read-only Details for exactly one selected item |
 | Enter | Open selected: existing folder navigation or file action sheet; listing-self focus only |
-| F2 | Rename selected: existing guarded confirmation dialog; listing-self focus only |
+| F2 | Rename selected: inline editor with explicit Save/Cancel; listing-self focus only |
 | Shift+F10 | Existing Item actions sheet for exactly one selected original item |
 
 The palette also delegates Global/Devices, Sync, Activity, Trash and
@@ -307,8 +318,8 @@ retained choices reject obsolete generations, model identity, noncurrent routes
 and currently disabled actions. This is not a batch mutation or direct destructive
 shortcut. The platform ContextMenu key is not bound in this slice.
 
-Direct item rename/delete/move/copy keys remain **unfinished**, not
-disabled promises of implemented actions.
+Direct Delete/Move/Copy keys remain **unfinished**, not
+disabled promises of implemented actions; F2 uses the inline editor above.
 Alt+Left/Right now follows listing history (below); Alt+Up is parent navigation,
 not visit history. No destructive browser shortcut is registered. Ctrl and Cmd
 variants are exercised in widget tests, not an installed macOS delivery claim.
