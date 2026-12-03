@@ -1,5 +1,45 @@
 # Project status
 
+## Listing-focused Delete (#219 bounded slice)
+
+**Delete** with primary focus on the folder listing now delegates to the existing
+**Trash selected** command for exactly one original selected file or folder in
+List/Grid. Commands/Shortcut help show the same binding and count/busy reasons.
+The ordinary **Delete file? / Delete folder?** confirmation remains authoritative:
+opening it sends no write; Cancel/Escape/barrier dismissal sends none, and only
+explicit confirmation sends the original opaque ID to the existing logical-delete
+API. Backspace, modified Delete (including Shift+Delete), bulk deletion, purge,
+new endpoints and retry are excluded.
+
+Admission uses existing listing/navigation/filter/mode generations, primary
+listing focus, ready/current route, editing/IME, operation and session close/drain
+guards. Toolbar/checkbox focus, repeats, loading/error/modal/covered views and
+obsolete or disposed activators cannot consume the key. This does not strengthen
+the ordinary dialog's post-confirmation lifecycle behavior or add session ownership
+to the existing delete writer. Widget API overrides prove command wiring and
+opaque targeting, not real HTTP/backend tenant isolation or installed behavior.
+
+The first production regression run fails all four file/folder List/Grid success
+cases on original code (no confirmation) and eight admission cases because the
+binding is absent. Independently disconnecting only Trash command dispatch fails
+all four success cases; replacing only Delete activator admission with `true`
+fails all eight rejection cases. Both sabotages are restored. Final targeted
+Delete plus narrow/enlarged help checks pass **13/13**. Canonical
+`bash scripts/dev-check.sh flutter` exits 0: pinned Flutter 3.47.9 / Dart 3.13.7,
+release FFI build, clean analysis, **1,175 passes / six skips**. Task containers
+and networks are removed. Nonfatal SDK tag-fetch DNS/permission warnings remain;
+the disk guard was not bypassed. The new tests cover no write before confirmation,
+Cancel/barrier, exact confirmed opaque ID, counts, modifiers/repeats, editing/IME,
+primary toolbar/checkbox focus, modal/loading, suspended rename, stale filter/mode
+callbacks, close/drain and disposal. Existing palette Escape and loopback rename
+coverage remain separate.
+
+Installed Windows/Linux/attached Android keyboard, IME, screen-reader, focus-return,
+screenshots and performance acceptance remain #222; the verification inventory in
+UI-UX-DESIGN.md includes this key and already-open confirmation lifecycle checks.
+No broader #219 stage is complete. This section supersedes earlier statements
+that direct Delete is unimplemented; Move/Copy direct keys remain unfinished.
+
 ## Inline single-selected Rename (#219 bounded slice)
 
 **F2** and explicit palette **Rename selected** now open a page-owned inline

@@ -93,22 +93,26 @@ and existing canonical collision and conditional mutation checks remain unchange
 Ctrl/Cmd+X is not bound: native text Cut and IME behavior remain intact. This is
 not a clipboard Cut/Paste implementation or batch move.
 
-**Trash selected** in Commands/Shortcut help is palette-only for exactly one
-original selected file or folder. It opens the same **Delete file? / Delete
-folder?** confirmation as the item action menu: only an explicit **Delete**
-authorizes the existing logical deletion. Cancel or Escape sends no deletion or
-preflight. Items remain restorable only while the retention window lasts; posted
-Usenet articles cannot be physically deleted. Count/busy availability and the same
-route, listing/navigation/filter/mode, session-close and disposal guards apply.
-Delete and Backspace are not bound, editing/IME behavior stays native, and no bulk
-deletion or new deletion protocol is added.
+**Trash selected** in Commands/Shortcut help and **Delete** with primary focus on
+the listing itself open the same **Delete file? / Delete folder?** confirmation
+for exactly one original selected file or folder in List/Grid. Only explicit
+confirmation **Delete** authorizes the existing logical deletion. Cancel, Escape
+or barrier dismissal sends no deletion or preflight. Items remain restorable only
+while the retention window lasts; posted Usenet articles cannot be physically
+deleted. Count/busy availability and the same route, listing/navigation/filter/
+mode, session-close/drain and disposal admission guards apply. Text editing/IME,
+focused toolbar/checkbox controls, loading/error/covered views and repeats cannot
+admit the key. Backspace and modified Delete (including Shift+Delete) stay unbound;
+no bulk deletion, purge shortcut or new deletion protocol is added. Reusing the
+ordinary confirmation does not strengthen its existing post-confirmation lifecycle
+semantics; these are command-admission guards, not a new guarded delete writer.
 
 Selection and original model references live only in page RAM. Refresh (including
 failure), navigation, close and disposal clear it; changing the folder filter
 clears selections while retaining mode, so hidden entries are not selected.
 List/Grid, sort and appearance changes preserve the current selection. Retained
 selection callbacks reject old listing/navigation/mode/filter generations even
-when transport reuses a model. Listing-focused Enter, F2, Ctrl/Cmd+A, Escape and Alt+Enter
+when transport reuses a model. Listing-focused Enter, F2, Delete, Ctrl/Cmd+A, Escape and Alt+Enter
 are described below; text-field Ctrl/Cmd+A remains editing. Ctrl-click, Shift
 ranges, long-press entry and batch writes remain future work. Existing guarded
 single-item operations outside selection mode are unchanged. Synthetic 10k lazy

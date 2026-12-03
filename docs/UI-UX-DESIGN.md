@@ -181,7 +181,7 @@ only the bounded browser-level subset described below is implemented. Use
 |---|---|---|
 | Open selected | Enter | Implemented for exactly one original selected listing item with listing-self focus: existing folder navigation or file action sheet, not implicit preview/download. Palette/help share availability. Focused controls keep their own Enter behavior. |
 | Rename selected | F2 | Implemented for exactly one original selected listing item with listing-self focus; inline draft, explicit Save/Cancel, fresh authenticated preflight and conditional write. Explicit palette action shares availability; ordinary item-menu Rename keeps its dialog. |
-| Delete | Delete | Existing logical-delete confirmation; never permanent purge by shortcut. |
+| Trash selected | Delete (implemented) | Exactly one original selected List/Grid item with listing-self focus; existing ordinary logical-delete confirmation, never immediate delete or permanent purge. Palette/help share the binding and availability. |
 | Copy selected | Palette only (implemented) | Exactly one original selected file/folder; existing destination picker and separate guarded confirmation. No Ctrl/Cmd+C binding or OS clipboard export. |
 | Move / Copy shortcuts | Ctrl+Shift+M / Ctrl+Shift+C (proposed only) | Destination picker; Copy is an explicit operation, not plaintext clipboard export. |
 | Select all / clear | Ctrl+A / Escape | Focused file view only; Escape closes transient UI before clearing selection. |
@@ -212,6 +212,7 @@ from this document or silently remove any original criterion.
 | Adaptive shell and breadcrumbs | Widget/golden fixtures at 1024, 1440, tablet and phone widths; collapse, path overflow, Up/Back/Forward, session identity and restored focus. |
 | List/grid/sort/multi-select/context/rename/drop/details | Widget/model tests over real command adapters; exact selected IDs, stale refresh, collision rejection, cancelled/ambiguous operations and partial bulk results. Test drop upload and internal move separately. |
 | Keyboard and discoverability | Keyboard-only tests and in-app shortcut/palette inventory; editable-field/IME exclusions, focus traversal and disabled reasons. |
+| #222 installed Delete verification inventory | Windows/Linux and attached Android keyboard: one file/folder in List/Grid, primary listing versus toolbar/checkbox/text/IME focus, repeat and modified-key rejection, ordinary confirmation Cancel/Escape/barrier and explicit logical deletion, screen-reader discovery/focus return, session closing while a confirmation is already open. Widget fakes do not establish real HTTP/account scoping, installed OS behavior or the existing dialog's post-await lifecycle safety. |
 | Android navigation and permissions | System-back, keyboard inset, narrow/tablet/landscape and interrupted permission-return fixtures; retain #78/#69 contracts. Installed TalkBack remains #129. |
 | Tokens and accessible states | Light/dark/system screenshots, 200% text/short keyboard-open window, all targets at least 48 dp, semantic labels, contrast/focus checks and reduced-motion fixtures. |
 | Large folder | Deterministic 10k-entry lazy-build/selection regressions, no decryption/hash/network in rebuilds; separately record installed frame-time and keyboard latency measurements with device/build/data, not a synthetic smoothness claim. |
@@ -296,7 +297,16 @@ deletion; Cancel/Escape sends no preflight or write. The command shares count/bu
 current-route, lifecycle and listing/navigation/filter/mode generation admission.
 It does not bind Delete/Backspace, implement batch deletion, or change retention,
 restore, purge, account scoping or the deletion protocol.
-No batch operations, Ctrl-click/range/long-press selection or Delete/Move/Copy
+The bounded Delete-key increment now delegates **Delete** with listing-self
+primary focus to that same **Trash selected** command for exactly one original
+selected file/folder in List/Grid. It captures existing listing generations and
+rejects text editing/IME, focused toolbar/checkbox controls, modal/loading/error/
+closed/disposed or draining views, busy operations, repeats and obsolete callbacks.
+Cancel/Escape/barrier dismissal never writes; explicit confirmation retains the
+ordinary logical-delete behavior. Backspace and modified Delete (including
+Shift+Delete), batch deletion, purge and new endpoints remain excluded. This does
+not strengthen the ordinary confirmation's post-await lifecycle semantics.
+No batch operations, Ctrl-click/range/long-press selection or direct Move/Copy
 shortcuts are delivered. Production native sealed-name
 fixtures exercise behavior and synthetic 10k lazy construction, not installed
 performance/accessibility acceptance (#222). All broader #219 stages remain open;

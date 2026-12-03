@@ -172,9 +172,9 @@ class _BrowserCommandPaletteState extends State<BrowserCommandPalette> {
                           'Item shortcuts require focus in the folder listing: Ctrl/Cmd+A selects loaded filtered items, Escape closes Details before clearing selection, and Alt+Enter shows Details for exactly one selected item. '
                           'Shift+F10 opens the existing item action menu for exactly one selected item; choosing an action remains explicit. '
                           'Enter with focus on the listing itself opens exactly one selected item: existing folder navigation or the file action sheet, not automatic preview/download. '
-                          'F2 with focus on the listing itself opens the guarded rename dialog for exactly one selected item; confirmation remains explicit. '
-                          'Selection commands are unfinished: delete, move and copy shortcuts. '
-                          'No destructive shortcut is registered.',
+                          'F2 with focus on the listing itself edits exactly one selected item inline; Save/Enter attempts once and Escape/Cancel discards. '
+                          'Delete with focus on the listing itself opens the existing Trash confirmation for exactly one selected item; only explicit confirmation deletes. '
+                          'Move and Copy remain palette-only; Backspace and modified Delete (including Shift+Delete) are not bound.',
                         ),
                       ),
                   ],
